@@ -71,6 +71,8 @@ class AppConfig:
     genetrek_url: str = ""
     genetrek_cache_dir: str = ""
     gene_index_dir: str = ""
+    #: SSC microarray bedgraphs for the GEM page (temporary, see pages/gem/).
+    ssc_arrays_dir: str = ""
 
 
 #: GeneTrek instance used when the config names none. The dev instance, until
@@ -219,6 +221,7 @@ def load_config(config_path: Path) -> AppConfig:
     genetrek_url = str(raw.get("genetrek_url") or "")
     genetrek_cache_dir = str(raw.get("genetrek_cache_dir") or "")
     gene_index_dir = str(raw.get("gene_index_dir") or "")
+    ssc_arrays_dir = str(raw.get("ssc_arrays_dir") or "")
 
     config = AppConfig(
         config_path=config_path,
@@ -231,6 +234,7 @@ def load_config(config_path: Path) -> AppConfig:
         genetrek_url=genetrek_url,
         genetrek_cache_dir=genetrek_cache_dir,
         gene_index_dir=gene_index_dir,
+        ssc_arrays_dir=ssc_arrays_dir,
     )
     _app_config = config
 
@@ -289,6 +293,8 @@ def save_config(config: AppConfig) -> None:
         data["genetrek_cache_dir"] = config.genetrek_cache_dir
     if config.gene_index_dir:
         data["gene_index_dir"] = config.gene_index_dir
+    if config.ssc_arrays_dir:
+        data["ssc_arrays_dir"] = config.ssc_arrays_dir
 
     with open(config.config_path, "w") as f:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
@@ -339,6 +345,13 @@ def get_reference_fasta() -> Optional[Path]:
     if _app_config is None or not _app_config.reference_fasta:
         return None
     return Path(_app_config.reference_fasta)
+
+
+def get_ssc_arrays_dir() -> Optional[Path]:
+    """The SSC microarray bedgraph folder (GEM page), or ``None`` when unset."""
+    if _app_config is None or not _app_config.ssc_arrays_dir:
+        return None
+    return Path(_app_config.ssc_arrays_dir)
 
 
 def get_genetrek_url() -> str:

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`/GEM`: the SSC microarrays of a whole family, for the GEM course.** A temporary page, kept apart so that it can be removed whole (`pages/gem/` and the `ssc_arrays_dir` config key).
+  - **The CNV calls of `0c_SSC_CNVs_byVariant.txt`** in a sortable table (FID, IID, member, chromosome, gene and inheritance filters). The eye opens the call's family on the call, with context on each side, and outlines it.
+  - **A family ID shows every member's LRR and BAF**, stacked in one chart: father, mother, probands, siblings. Each member's calls are shaded (red de novo, blue from the father, pink from the mother), with the LRR running median and the GRCh37 genes underneath.
+  - **The region box takes a chromosome, `chr:start-end`, a position or a gene** (GRCh37, Ensembl 75, bundled). Zoom in, zoom out, move, whole chromosome; drag, Ctrl + wheel or the slider zoom the chart, and the probes are read again for the new window. The link keeps the family and the region (`/GEM?fid=13580&r=2:51147294-51411532`).
+  - Every logged-in role may open it. It reads the bedgraphs with tabix on the server; nothing is served to the browser.
+
 ## [0.46.0] - 2026-11-25
 
 ### Added

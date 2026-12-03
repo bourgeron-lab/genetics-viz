@@ -2513,3 +2513,71 @@ def add_denovo_calls(
             write_tsv(path, VALIDATION_COLUMNS, [])
         with open(path, "a") as f:
             f.write("\t".join(DENOVO_VALIDATION) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# SSC microarrays (GEM page)
+# ---------------------------------------------------------------------------
+
+SSC_CNV_COLUMNS = [
+    "chromosome", "start", "stop", "size", "type", "FID", "IID", "indiv_type",
+    "sex", "status", "inherited", "gene", "SPARK", "pLI", "Microarray", "freqCohort",
+]  # fmt: skip
+#: Family 11000: P1 has a de novo NRXN1 deletion, S1 one inherited from MO.
+SSC_CNV_ROWS = [
+    ["chr2", "51247294", "51311532", "64238", "DEL", "11000", "11000P1", "P1",
+     "1", "P1", "denovo", "NRXN1", "SPARK_CNV", "Yes", "5533009006_R01C01", "0.020000"],
+    ["chrX", "22672011", "23063857", "391846", "DEL", "11000", "11000S1", "S1",
+     "2", "S1", "mother", "DDX53", "No", "No", "4719485076_R01C02", "0.040000"],
+    ["chrX", "22672011", "23063857", "391846", "DEL", "11000", "11000MO", "MO",
+     "2", "MO", "NA", "DDX53", "No", "No", "4719485076_R01C02", "0.040000"],
+    ["chr16", "29650000", "30200000", "550000", "DEL", "12000", "12000P1", "P1",
+     "1", "P1", "denovo", "KCTD13", "SPARK_CNV", "Yes", "6298039091_R02C01", "0.010000"],
+]  # fmt: skip
+SSC_FAMILY = {"11000": ["FA", "MO", "P1", "S1"], "12000": ["FA", "MO", "P1"]}
+#: Probes every 5 kb on chr2 49-53 Mb, chrX 22-24 Mb and chr16 29-31 Mb.
+SSC_PROBE_SPANS = [("2", 49_000_000, 53_000_000), ("16", 29_000_000, 31_000_000),
+                   ("X", 22_000_000, 24_000_000)]  # fmt: skip
+
+
+def build_ssc_arrays(root: Path) -> Path:
+    """An SSC bedgraph folder as on the share: ``<FID><member>.{BAF,LRR}.bedgraph.gz``.
+
+    Lines are ``chrom pos pos value`` (start = end), no ``chr``, bgzipped and
+    tabix-indexed. A carrier's probes inside a call read LRR -0.5 and BAF 0/1.
+    """
+    import pysam
+
+    folder = root / "ssc_bedgraphs"
+    folder.mkdir(parents=True, exist_ok=True)
+    calls = [
+        (r[6], r[0].removeprefix("chr"), int(r[1]), int(r[2])) for r in SSC_CNV_ROWS
+    ]
+    for fid, codes in SSC_FAMILY.items():
+        for code in codes:
+            iid = f"{fid}{code}"
+            for kind in ("LRR", "BAF"):
+                plain = folder / f"{iid}.{kind}.bedgraph"
+                with open(plain, "w") as fh:
+                    for chrom, start, end in SSC_PROBE_SPANS:
+                        for i, pos in enumerate(range(start, end, 5_000)):
+                            inside = any(
+                                c == iid and ch == chrom and s <= pos <= e
+                                for c, ch, s, e in calls
+                            )
+                            if kind == "LRR":
+                                value = (
+                                    -0.5 if inside else round(0.05 * ((i % 7) - 3), 4)
+                                )
+                            else:
+                                value = (
+                                    (0.0 if i % 2 else 1.0)
+                                    if inside
+                                    else [0.0, 0.5, 1.0][i % 3]
+                                )
+                            fh.write(f"{chrom}\t{pos}\t{pos}\t{value}\n")
+                pysam.tabix_compress(str(plain), f"{plain}.gz", force=True)
+                pysam.tabix_index(f"{plain}.gz", preset="bed", force=True)
+                plain.unlink()
+    write_tsv(folder / "0c_SSC_CNVs_byVariant.txt", SSC_CNV_COLUMNS, SSC_CNV_ROWS)
+    return folder
