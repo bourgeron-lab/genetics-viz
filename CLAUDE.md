@@ -120,6 +120,11 @@ src/genetics_viz/
     search_form.py                # Search page form: source cards, Individuals panel (SearchForm)
     search_results.py             # Search page results: table, presets, Save/Download, row actions
     gene.py                       # /gene/<symbol>, /variant/<variant>, /goto/<n> (data dir switch)
+    gem/                          # /GEM: SSC microarray LRR/BAF per family (temporary, removable whole)
+      ssc.py                      # Members by file name, CNV calls, GRCh37 genes, regions, tabix reads
+      plots.py                    # ECharts option: LRR + BAF per member, gene row, one shared zoom
+      page.py                     # The page: calls table, family and region controls, zoom reloads
+      genes_grch37.tsv.gz         # Ensembl 75 genes (GRCh37), for the region box and the gene row
     admin/
       directories.py              # Admin: manage data directories
       users.py                    # Admin: manage users
@@ -745,6 +750,14 @@ The family pages (both), the cohort page and the Search page keep their view in 
 - **The query is in the server's access log**, as the path already is. The fragment would not be, but Python could only read it after the page was built, through a JavaScript round trip.
 - **Login keeps the link**: `check_auth` redirects to `/login?next=<path?query>`, and the login goes there after success. `safe_next` accepts only a path on this site (not `//host`, `/\host`, a full URL or `/login`).
 - Tables: `DataTable(initial_filters=..., on_state_change=...)` opens with column filter values and reports sort/page changes.
+
+### GEM Page (SSC microarrays)
+A temporary page for the GEM course: delete `pages/gem/`, its imports in `app.py` and `pages/__init__.py`, the `ssc_arrays_dir` config key, `datagen.build_ssc_arrays` and the two `test_gem` files to remove it.
+- **The folder is `ssc_arrays_dir`** (on the VM `/opt/ghfc_wgs_helix/ghfc_wgs_gaia/Arrays/SSC/bedgraphs`): `<FID><member>.{BAF,LRR}.bedgraph.gz` + `.tbi`, members `FA`, `MO`, `P<n>`, `S<n>`, and `0c_SSC_CNVs_byVariant.txt` (the calls).
+- **Everything is GRCh37**: the probes, the calls and the bundled gene table. Never use the app's hg38 cytobands or GeneTrek coordinates there.
+- **Members are found by checking file names** (`MEMBER_CODES`: FA, MO, P1-P9, S1-S9), never by listing the folder: 41,000 files take about a minute over the share.
+- **A probe line is `chrom pos pos value`** (zero length, no `chr`). tabix reads it as half open, so `read_probes` fetches to `end + 1` and filters on `pos`.
+- Wide windows are thinned to `MAX_POINTS` per track, with an LRR running median; a zoom in the chart (`chart:datazoom`) reads the new window after `ZOOM_SETTLE`.
 
 ### Pedigree Missing Values
 The sentinel set `{"", "0", "-9"}` represents unknown/missing in pedigree fields (parent IDs, sex, phenotype). Defined as `_PED_MISSING` in `search.py` and handled in `models.py` via `treat_missing_as_null`.

@@ -34,6 +34,7 @@ from genetics_viz.pages import (  # noqa: F401
     admin,
     cohort,
     diagnostic,
+    gem,
     gene,
     login,
     profile,
