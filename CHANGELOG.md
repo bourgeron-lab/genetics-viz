@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-03
+
 ### Added
 - **`/GEM`: the SSC microarrays of a whole family, for the GEM course.** A temporary page, kept apart so that it can be removed whole (`pages/gem/` and the `ssc_arrays_dir` config key).
   - **The CNV calls of `0c_SSC_CNVs_byVariant.txt`** in a sortable table (FID, IID, member, chromosome, gene and inheritance filters). The eye opens the call's family on the call, with context on each side, and outlines it.
