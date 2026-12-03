@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`/GEM` is public**: students of the GEM course open it without an account. It has its own header, the app's name and version only (every other page still needs a login), and a `noindex` tag. When the SSC folder cannot be read, the page no longer shows the server path (it goes to the log).
+
 ## [0.47.0] - 2026-12-03
 
 ### Added

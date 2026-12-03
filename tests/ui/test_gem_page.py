@@ -1,4 +1,8 @@
-"""/GEM: the SSC calls table, a family's LRR/BAF plot, the region box and zoom."""
+"""/GEM: the SSC calls table, a family's LRR/BAF plot, the region box and zoom.
+
+The page is public (students open it without an account), so these tests run
+without logging in.
+"""
 
 import asyncio
 from pathlib import Path
@@ -39,7 +43,6 @@ async def _chart_for(user, iid: str, start: int, end: int) -> ui.echart:
 
 
 async def test_calls_table_opens_the_family_at_the_call(user, monkeypatch):
-    await login(user, "reader")
     tables = capture_tables(monkeypatch)
     await user.open("/GEM")
     await user.should_see("4 calls from 0c_SSC_CNVs_byVariant.txt", retries=50)
@@ -76,7 +79,6 @@ async def test_calls_table_opens_the_family_at_the_call(user, monkeypatch):
 
 
 async def test_region_box_gene_and_zoom_buttons(user):
-    await login(user, "reader")
     await user.open("/GEM?fid=12000&r=16:29000000-31000000")
     await _chart_for(user, "12000P1", 29_000_000, 31_000_000)
     await user.should_see("Family 12000")
@@ -105,7 +107,6 @@ async def test_region_box_gene_and_zoom_buttons(user):
 
 
 async def test_unknown_family_and_bad_region(user):
-    await login(user, "reader")
     await user.open("/GEM")
     await user.should_see("4 calls", retries=50)
     user.find(marker="gem-fid").type("99999")
@@ -120,9 +121,37 @@ async def test_unknown_family_and_bad_region(user):
 
 
 async def test_trailing_slash_redirects(user):
-    await login(user, "reader")
     await user.open("/GEM/")
     await user.should_see("SSC microarrays")
+
+
+async def test_public_page_has_no_menu_and_the_rest_stays_locked(user):
+    await user.open("/GEM")
+    await user.should_see("SSC microarrays")
+    await user.should_see(marker="gem-header")
+    await user.should_see("Genetics-Viz")
+    for menu in ("Home", "Validation", "Diagnostic", "Search"):
+        await user.should_not_see(menu)
+    # Every other page still asks for a login.
+    await user.open("/")
+    await user.should_see("Sign in to continue")
+
+
+async def test_logged_in_users_see_the_same_page(user):
+    await login(user, "curator")
+    await user.open("/GEM")
+    await user.should_see("4 calls from 0c_SSC_CNVs_byVariant.txt", retries=50)
+    await user.should_not_see("Validation")
+
+
+async def test_unreachable_folder_names_no_path(user, config_file, tmp_path, caplog):
+    import shutil
+
+    shutil.rmtree(tmp_path / "ssc_bedgraphs")
+    await user.open("/GEM")
+    await user.should_see("The SSC array folder is not reachable.")
+    await user.should_not_see("ssc_bedgraphs")
+    assert any("ssc_bedgraphs" in r.getMessage() for r in caplog.records)
 
 
 def ssc_padded(chrom, start, end):

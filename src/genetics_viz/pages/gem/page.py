@@ -2,24 +2,31 @@
 
 Temporary page (see ``ssc.py``). Link keys: ``fid`` (the family) and ``r``
 (the region, ``chrom:start-end``).
+
+**Public: no login.** Students of the GEM course open it without an account,
+so it has its own header (the app name, no menu: every other page needs a
+login) and tells search engines not to index it. It reads only the SSC
+folder and never names a server path.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 from nicegui import app, ui
 
-from genetics_viz.components.header import create_header
+from genetics_viz import __version__
 from genetics_viz.components.page_link import PageLink
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.config_model import get_ssc_arrays_dir
 from genetics_viz.pages.gem import ssc
 from genetics_viz.pages.gem.plots import chart_height, family_option
-from genetics_viz.utils.auth import check_auth
+
+log = logging.getLogger(__name__)
 
 PATH = "/GEM"
 #: Zoom steps of the buttons, and how far an arrow pans (a share of the window).
@@ -135,11 +142,11 @@ def gem_redirect(request: Request) -> RedirectResponse:
 
 
 @ui.page(PATH)
-def gem_page(request: Request) -> Optional[RedirectResponse]:
-    if redirect := check_auth():
-        return redirect
+def gem_page(request: Request) -> None:
     link = PageLink.from_request(request)
-    create_header()
+    ui.add_head_html('<meta name="robots" content="noindex, nofollow">')
+    ui.page_title("SSC microarrays · Genetics-Viz")
+    _public_header()
     root = get_ssc_arrays_dir()
 
     with ui.column().classes("w-full px-6 py-4 gap-3"):
@@ -149,14 +156,24 @@ def gem_page(request: Request) -> Optional[RedirectResponse]:
                 "text-sm text-gray-500"
             )
         if root is None or not root.is_dir():
+            # The page is public: the path goes to the log, not to the page.
+            if root is not None:
+                log.warning("GEM: the SSC array folder is not reachable: %s", root)
             ui.label(
                 "The SSC array folder is not configured (ssc_arrays_dir)."
                 if root is None
-                else f"The SSC array folder is not reachable: {root}"
+                else "The SSC array folder is not reachable."
             ).classes("text-amber-700").mark("gem-missing")
-            return None
+            return
         _render(root, link)
-    return None
+
+
+def _public_header() -> None:
+    """The app's name only: no menu, user or data directory (all need a login)."""
+    with ui.header().classes("bg-blue-700 text-white items-center").mark("gem-header"):
+        with ui.column().classes("gap-0"):
+            ui.label("🧬 Genetics-Viz").classes("text-xl font-bold leading-tight")
+            ui.label(f"v{__version__}").classes("text-xs text-blue-200 leading-tight")
 
 
 def _render(root: Any, link: PageLink) -> None:
