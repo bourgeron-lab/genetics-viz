@@ -290,7 +290,7 @@ button.props(remove="unelevated color=green", add="outline")  # inactive
 Config files (YAML) are loaded once at module level.
 
 ### Authentication & Authorization
-- `check_auth()` returns `RedirectResponse("/login")` if not authenticated, `None` otherwise. Use at top of every page handler: `if redirect := check_auth(): return redirect`.
+- `check_auth()` returns `RedirectResponse("/login")` if not authenticated, `None` otherwise. Use at top of every page handler (the one exception: the public `/GEM`, see GEM Page): `if redirect := check_auth(): return redirect`.
 - **Roles** (`config_model.ROLES`, least rights first): `student` (a reader without downloads), `reader`, `curator`, `administrator`.
 - `get_current_user()` reads the session. `get_current_role()` and `granted_data_dirs()` read the **config's** entry for that user (`current_account()`), so an admin's change applies at the next request; `is_authenticated()` is false once the user is removed. Without a loaded config (unit tests), the session alone decides.
 - `can_write()` returns `True` if role is `"curator"` or `"administrator"`; `can_download()` for every role but `student` (and an unknown one); `is_admin()` for `"administrator"`.
@@ -753,6 +753,7 @@ The family pages (both), the cohort page and the Search page keep their view in 
 
 ### GEM Page (SSC microarrays)
 A temporary page for the GEM course: delete `pages/gem/`, its imports in `app.py` and `pages/__init__.py`, the `ssc_arrays_dir` config key, `datagen.build_ssc_arrays` and the two `test_gem` files to remove it.
+- **Public: no login** (students use it). `gem_page` calls no `check_auth`, draws `_public_header` (the app name only, no `create_header`: its menus, user and data directory need a session) and a `noindex` meta. Never show a server path or anything outside the SSC folder on it.
 - **The folder is `ssc_arrays_dir`** (on the VM `/opt/ghfc_wgs_helix/ghfc_wgs_gaia/Arrays/SSC/bedgraphs`): `<FID><member>.{BAF,LRR}.bedgraph.gz` + `.tbi`, members `FA`, `MO`, `P<n>`, `S<n>`, and `0c_SSC_CNVs_byVariant.txt` (the calls).
 - **Everything is GRCh37**: the probes, the calls and the bundled gene table. Never use the app's hg38 cytobands or GeneTrek coordinates there.
 - **Members are found by checking file names** (`MEMBER_CODES`: FA, MO, P1-P9, S1-S9), never by listing the folder: 41,000 files take about a minute over the share.
