@@ -339,3 +339,40 @@ def test_config_covers_the_fixture(version: freq.FreqVersion) -> None:
     assert replaced <= set(freq.FREQ_COLUMNS)
     assert set(freq.FREQ_COLUMNS) <= set(COLUMN_NAMES)
     assert set(freq.GRPMAX_STRATA) == set(version.info["grpmax_strata"])
+
+
+def test_add_freq_columns(version: freq.FreqVersion) -> None:
+    rows = [
+        {"Variant": "chr7:32100000:A:G"},
+        {"Variant": None},
+        {"Variant": "chrY:5:A:C"},
+    ]
+    assert freq.add_freq_columns(version, rows)
+    assert rows[0]["freq_ac"] == 7
+    assert rows[1] == {"Variant": None, **dict.fromkeys(freq.FREQ_COLUMNS)}
+    assert rows[2]["freq_an"] is None
+    untouched = [{"Variant": "chr7:32100000:A:G"}]
+    assert not freq.add_freq_columns(None, untouched)
+    assert untouched == [{"Variant": "chr7:32100000:A:G"}]
+
+
+def test_freq_rows_per_cohort(tmp_path: Path, cohort_dir: Path) -> None:
+    from types import SimpleNamespace
+
+    from genetics_viz.utils.gene_rows import DirInfo, freq_rows
+
+    datagen.add_freq(tmp_path)
+    other = tmp_path / "cohorts" / "OTHER"
+    other.mkdir()
+    store = SimpleNamespace(
+        cohorts={
+            "DEMO": SimpleNamespace(path=cohort_dir, params_file=None),
+            "OTHER": SimpleNamespace(path=other, params_file=None),
+        }
+    )
+    dirs = {str(tmp_path): DirInfo(str(tmp_path), "0", "synthetic")}
+    rows = freq_rows(dirs, {str(tmp_path): store}, "chr2", 2000, "G", "T")
+    assert [(r["Cohort"], r["freq_ac"], r["freq_an"]) for r in rows] == [
+        ("DEMO", 0, 34)
+    ]
+    assert freq_rows(dirs, {str(tmp_path): store}, "chrY", 5, "A", "C") == []

@@ -22,8 +22,13 @@ from genetics_viz.components.page_link import PageLink, safe_next
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.utils import gene_index
 from genetics_viz.utils.auth import check_auth
-from genetics_viz.utils.data import get_static_prefix_map, user_data_dirs
+from genetics_viz.utils.data import (
+    get_all_data_stores,
+    get_static_prefix_map,
+    user_data_dirs,
+)
 from genetics_viz.utils.gene_rows import (
+    freq_rows,
     data_dir_infos,
     diagnostic_rows,
     gene_keys,
@@ -460,6 +465,14 @@ def _load_variant(
     return {
         "multi_dir": len(dirs) > 1,
         "carriers": carriers,
+        "freq": freq_rows(
+            dirs,
+            get_all_data_stores(),
+            query.chrom,
+            query.pos,
+            query.ref,
+            query.alt,
+        ),
         "validations": validations,
         "diagnostics": diagnostics,
     }
@@ -501,6 +514,39 @@ def variant_page(query: str) -> Optional[RedirectResponse]:
     return None
 
 
+def _freq_table(rows: List[Dict[str, Any]], multi: bool) -> None:
+    """Each cohort's allele frequency (the freq step): AN is the alleles called
+    with confidence, so a cohort with no carrier still says how many."""
+    ui.label("Cohort frequencies").classes("text-lg font-semibold mt-4").mark(
+        "variant-freq"
+    )
+    if not rows:
+        _empty("No cohort has allele frequencies (the freq step) for this position.")
+        return
+    num = {"cellType": "number", "sorting": "numerical"}
+    DataTable(
+        columns=[
+            *([_col("Data dir")] if multi else []),
+            _col("Cohort"),
+            _col("Version"),
+            _col("Genomes", **num),
+            _col("freq_ac", "AC", **num),
+            _col("freq_an", "AN", **num),
+            _col("freq_af", "AF", **num),
+            _col("freq_n_families", "Families", **num),
+            _col("freq_f_ac", "Founders AC", **num),
+            _col("freq_f_an", "Founders AN", **num),
+            _col("freq_f_af", "Founders AF", **num),
+            _col("freq_grpmax", "grpmax"),
+            _col("freq_grpmax_af", "grpmax AF", **num),
+            _col("freq_plat_skew", "Platform skew"),
+        ],
+        rows=rows,
+        row_key="_key",
+        pagination={"rowsPerPage": 25},
+    )
+
+
 def _render_variant(data: Dict[str, Any]) -> None:
     carriers = data["carriers"]
     multi = data["multi_dir"]
@@ -537,6 +583,8 @@ def _render_variant(data: Dict[str, Any]) -> None:
         ui.label("Not seen in any cohort Wombat table.").classes(
             "text-base text-gray-800"
         ).mark("variant-summary")
+
+    _freq_table(data.get("freq") or [], multi)
 
     ui.label("Validations").classes("text-lg font-semibold mt-4")
     if data["validations"]:

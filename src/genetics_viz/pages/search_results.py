@@ -7,12 +7,13 @@ them and keeps them in step with curation saved from the dialogs.
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from nicegui import ui
 
 from genetics_viz.components.column_selector import build_column_selector
 from genetics_viz.components.diagnostic_dialog import show_diagnostic_dialog
+from genetics_viz.components.freq_card import render_freq_note
 from genetics_viz.utils.diagnostic_snapshot import snv_snapshot, wisecondorx_snapshot
 from genetics_viz.components.search_stats import show_stats_dialog
 from genetics_viz.components.sv_dialog import show_sv_dialog
@@ -81,6 +82,10 @@ class SearchResults:
     table_state: Dict[str, Any] = field(
         default_factory=lambda: {"sorting": [], "page": 0}
     )
+    #: The view presets: with the cohort frequencies when it has a version.
+    presets: List[Dict[str, Any]] = field(default_factory=lambda: VIEW_PRESETS)
+    #: The cohort's freq version the Wombat rows were joined with, if any.
+    freq_version: Optional[Any] = None
 
 
 def result_column_defs(all_columns: List[str]) -> List[Dict[str, Any]]:
@@ -122,6 +127,7 @@ def result_column_defs(all_columns: List[str]) -> List[Dict[str, Any]]:
 
 def render_results(res: SearchResults) -> None:
     """Build the results table in the current container."""
+    render_freq_note(res.freq_version)
 
     @ui.refreshable
     def render_results_table():
@@ -193,7 +199,7 @@ def _toolbar(res: SearchResults, rows: List[Dict[str, Any]], apply_visibility) -
 
         # Preset dropdown
         preset_select = ui.select(
-            options={p["name"]: p["name"] for p in VIEW_PRESETS},
+            options={p["name"]: p["name"] for p in res.presets},
             value=res.selected_preset["name"],
             label="Preset",
         ).classes("w-48")
@@ -205,7 +211,7 @@ def _toolbar(res: SearchResults, rows: List[Dict[str, Any]], apply_visibility) -
             all_columns=res.all_columns,
             selected_cols=res.selected_cols,
             on_visibility_change=apply_visibility,
-            presets=VIEW_PRESETS,
+            presets=res.presets,
         )
         ui.button(
             "Columns",
@@ -225,7 +231,7 @@ def _toolbar(res: SearchResults, rows: List[Dict[str, Any]], apply_visibility) -
     # Preset change handler
     def on_preset_change(e):
         """Handle preset selection change."""
-        preset = next((p for p in VIEW_PRESETS if p["name"] == e.value), None)
+        preset = next((p for p in res.presets if p["name"] == e.value), None)
         if not preset:
             return
         # Filter columns to only those available in the data
@@ -249,7 +255,7 @@ def _save_menu(res: SearchResults, rows: List[Dict[str, Any]]) -> None:
     def _save_validation_file(filename: str):
         """Write TSV to to_validate directory."""
         save_cols = validation_file_columns(
-            res.selected_preset["name"], res.all_columns, VIEW_PRESETS
+            res.selected_preset["name"], res.all_columns, res.presets
         )
         tsv_content = rows_to_tsv(rows, save_cols)
         to_validate_dir = res.data_dir / "to_validate"

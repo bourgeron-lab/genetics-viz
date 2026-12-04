@@ -16,8 +16,9 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from nicegui import ui
 
 from genetics_viz.components.download_button import Download, download_button
+from genetics_viz.components.freq_card import render_freq_note
 from genetics_viz.components.tanstack_table import DataTable
-from genetics_viz.utils import cohort_snvs, denovo
+from genetics_viz.utils import cohort_snvs, denovo, freq
 from genetics_viz.utils.export import export_filename, rows_to_tsv
 from genetics_viz.utils.gene_scoring import build_gene_badges, get_gene_scorer
 from genetics_viz.utils.validation_status import FILTER_STATUSES
@@ -33,6 +34,16 @@ _CANDIDATE_EXPORT = [
     "strict", "flags", "origin", "child_vaf", "recurrence_families", "Validation",
     "Diagnostic",
 ]  # fmt: skip
+#: The cohort frequencies (freq step) a candidate gets, with their headers: a
+#: de novo call that founders carry, or that one platform's genomes carry far
+#: more than the others', is more likely inherited or an artefact.
+_FREQ_COLUMNS = [
+    ("freq_af", "Cohort AF"),
+    ("freq_an", "AN"),
+    ("freq_f_ac", "Founders AC"),
+    ("freq_n_families", "Carrier families"),
+    ("freq_plat_skew", "Platform skew"),
+]
 _GENE_EXPORT = [
     "gene", "n_families", "n_children", "n_candidates", "families", "consequences",
     "impact",
@@ -63,10 +74,45 @@ def _load(cohort: Any, data_dir: Any, scorer: Any) -> Dict[str, Any]:
     table = cohort_snvs.candidate_rows(rows, None, curation)
     for r in table:
         r["genes_badges"] = build_gene_badges(r["_genes"], scorer)
-    return {"label": data.label, "rows": table}
+    # The cohort's frequencies; an unsupported version still gets its note
+    version = None
+    try:
+        version = freq.cohort_freq_version(cohort)
+        freq.add_freq_columns(version, table)
+    except Exception:
+        logger.warning(
+            "Cannot read the cohort frequencies of %s", cohort.name, exc_info=True
+        )
+        version = None
+    return {"label": data.label, "rows": table, "freq": version}
 
 
-def _candidate_columns(cohort: Any) -> List[Dict[str, Any]]:
+def _with_freq(loaded: Optional[Dict[str, Any]]) -> bool:
+    version = (loaded or {}).get("freq")
+    return version is not None and version.supported
+
+
+def _candidate_export(with_freq: bool) -> List[str]:
+    if not with_freq:
+        return _CANDIDATE_EXPORT
+    at = _CANDIDATE_EXPORT.index("recurrence_families") + 1
+    return [
+        *_CANDIDATE_EXPORT[:at],
+        *(c for c, _ in _FREQ_COLUMNS),
+        *_CANDIDATE_EXPORT[at:],
+    ]
+
+
+def _candidate_columns(cohort: Any, with_freq: bool = False) -> List[Dict[str, Any]]:
+    freq_cols = [
+        {
+            "id": c,
+            "header": h,
+            **({"sortable": True} if c == "freq_plat_skew" else _NUM),
+        }
+        for c, h in _FREQ_COLUMNS
+        if with_freq
+    ]
     return [
         {
             "id": "FID",
@@ -96,6 +142,7 @@ def _candidate_columns(cohort: Any) -> List[Dict[str, Any]]:
         {"id": "origin", "header": "Origin", "sortable": True},
         {"id": "child_vaf", "header": "VAF", **_NUM},
         {"id": "recurrence_families", "header": "Other families", **_NUM},
+        *freq_cols,
         {
             "id": "Validation",
             "header": "Validation",
@@ -197,7 +244,9 @@ def render_cohort_snvs_tab(
                         lambda: export_filename(
                             cohort.name, "snvs", "candidates", tag=label()
                         ),
-                        lambda: rows_to_tsv(shown()[0], _CANDIDATE_EXPORT),
+                        lambda: rows_to_tsv(
+                            shown()[0], _candidate_export(_with_freq(state["loaded"]))
+                        ),
                     ),
                     Download(
                         "genes",
@@ -277,9 +326,10 @@ def render_cohort_snvs_tab(
                 )
 
             ui.label("Candidates").classes("text-base font-semibold text-blue-700 mt-4")
+            render_freq_note((state["loaded"] or {}).get("freq"))
             if rows:
                 DataTable(
-                    columns=_candidate_columns(cohort),
+                    columns=_candidate_columns(cohort, _with_freq(state["loaded"])),
                     rows=rows,
                     row_key="_key",
                     pagination={"rowsPerPage": 20},

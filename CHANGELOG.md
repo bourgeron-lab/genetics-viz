@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **The variant dialog's "Cohort frequency" card**: the total and each ancestry group (European, African, Admixed American, North African, other) and platform group (HiSeq X, NovaSeq 6000, NovaSeq X, other), for all members and founders. A platform group whose AF stands far above the other platforms' (AC ≥ 3, at least 10 times their AF, Fisher p < 0.001) is highlighted as a possible batch artefact.
   - Always the version that `cohorts/<C>/freq/<label>/current` names (the label of the cohort's params, else the newest).
 - New dependency: `zstandard`, to read the AN arrays.
+- **Cohort frequencies in the cohort views.**
+  - **Search**: the Wombat results get the same columns as the family tab, the presets show the founders' AF, carrier families and group maximum, and a line names the version.
+  - **The cohort SNVs/Indels tab**: each de novo candidate gets the cohort AF, AN, founders' AC, carrier families and platform skew, in the table and the export. A de novo call that founders carry is more likely inherited.
+  - **The variant page** (`/variant/…`) lists each cohort's frequency, including cohorts where no genome carries the variant: AC 0 out of a true AN says the cohort was looked at. Each cohort's own numbers, never pooled.
 
 ## [0.47.1] - 2026-12-03
 

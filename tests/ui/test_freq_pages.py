@@ -115,3 +115,103 @@ async def test_variant_dialog_without_a_site(user, data_dir, monkeypatch):
     await _open_dialog(user, table, "chr2:2000:G:T")
     await user.should_see(marker="freq-no-site", retries=20)
     await user.should_not_see(marker="freq-skew")
+
+
+# ---------------------------------------------------------------------------
+# Cohort views: Search, the cohort SNVs/Indels tab, /variant
+# ---------------------------------------------------------------------------
+
+
+async def _indexed() -> None:
+    import sys
+
+    gene_index = sys.modules["genetics_viz.utils.gene_index"]
+    await asyncio.to_thread(gene_index.refresh_all, wait=True)
+
+
+async def _search(user, locus):
+    from nicegui import ui
+
+    await user.open("/search/DEMO")
+    await user.should_see("Search: DEMO", retries=30)
+    select = user.find(kind=ui.select, content="Source").elements.pop()
+    with user.client:
+        select.set_value("wombat/default")
+    user.find("Locus (optional)").type(locus)
+    user.find(marker="search-button").click()
+
+
+async def test_search_rows_get_the_cohort_frequencies(user, data_dir, monkeypatch):
+    datagen.add_freq(data_dir)
+    await login(user, "reader")
+    tables = capture_tables(monkeypatch)
+    await _search(user, "chr7:31000000-33000000")
+    table = await _table(tables)
+    rows = _by_variant(table)
+    assert set(rows) == {"chr7:32000000:C:T", "chr7:32100000:A:G"}
+    skewed = rows["chr7:32100000:A:G"]
+    assert (skewed["freq_ac"], skewed["freq_an"], skewed["freq_plat_skew"]) == (
+        7,
+        36,
+        "NovaSeq 6000",
+    )
+    assert "freq_f_af" in table["columns"]
+    assert "freq_f_af" in table["visible"]
+    await user.should_see(marker="freq-note", retries=10)
+    await user.should_not_see(marker="freq-family-not-counted")
+
+
+async def test_search_without_the_step(user, data_dir, monkeypatch):
+    await login(user, "reader")
+    tables = capture_tables(monkeypatch)
+    await _search(user, "chr7:31000000-33000000")
+    table = await _table(tables)
+    assert not [c for c in table["columns"] if c.startswith("freq_")]
+    await user.should_not_see(marker="freq-note")
+
+
+async def test_cohort_snvs_tab_gets_the_cohort_frequencies(user, data_dir, monkeypatch):
+    from ui_helpers import open_tab
+
+    datagen.add_denovo_calls(data_dir)
+    datagen.add_freq(data_dir)
+    await login(user, "curator")
+    tables = capture_tables(monkeypatch)
+    await user.open("/cohort/DEMO")
+    await user.should_see("6 samples", retries=10)
+    open_tab(user, "cohort-tabs", "SNVs/Indels")
+    await user.should_see(marker="snvs-note", retries=30)
+    await user.should_see(marker="freq-note", retries=10)
+    candidates = next(t for t in tables if "Variant" in t["columns"])
+    assert {"freq_af", "freq_f_ac", "freq_n_families"} <= set(candidates["columns"])
+    [shank3] = candidates["rows"]
+    # The de novo call: one carrier, no founder
+    assert (shank3["freq_ac"], shank3["freq_f_ac"], shank3["freq_n_families"]) == (
+        1,
+        0,
+        1,
+    )
+
+
+async def test_variant_page_lists_each_cohorts_frequency(user, data_dir, monkeypatch):
+    datagen.add_freq(data_dir)
+    await login(user, "reader")
+    await _indexed()
+    tables = capture_tables(monkeypatch)
+    # In no cohort Wombat table, yet the cohort was looked at: AC 0 of AN 34
+    await user.open("/variant/chr2-2000-G-T")
+    await user.should_see(marker="variant-freq", retries=50)
+    table = next(t for t in tables if "freq_an" in t["columns"])
+    [row] = table["rows"]
+    assert (row["Cohort"], row["Version"], row["Genomes"]) == ("DEMO", "freq_v1 v2", 18)
+    assert (row["freq_ac"], row["freq_an"], row["freq_f_an"]) == (0, 34, 22)
+
+
+async def test_variant_page_without_frequencies(user, data_dir):
+    await login(user, "reader")
+    await _indexed()
+    await user.open("/variant/chr2-2000-G-T")
+    await user.should_see(
+        "No cohort has allele frequencies (the freq step) for this position.",
+        retries=50,
+    )

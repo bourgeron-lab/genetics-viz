@@ -449,6 +449,24 @@ def lookup_variants(
     return out
 
 
+def add_freq_columns(
+    version: Optional[FreqVersion],
+    rows: Iterable[Dict[str, Any]],
+    key: str = "Variant",
+) -> bool:
+    """Set :data:`FREQ_COLUMNS` on each row from its ``chrom:pos:ref:alt``
+    ``key`` (:func:`lookup_variants`); nulls on a row without one. Returns
+    whether the columns were set: not without a version this app reads."""
+    if version is None or not version.supported:
+        return False
+    rows = list(rows)
+    values = lookup_variants(version, (r.get(key) or "" for r in rows))
+    empty = dict.fromkeys(FREQ_COLUMNS)
+    for row in rows:
+        row.update(values.get(row.get(key) or "", empty))
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Platform skew (batch artefacts)
 # ---------------------------------------------------------------------------

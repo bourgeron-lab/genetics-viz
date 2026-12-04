@@ -7,6 +7,7 @@ show the table.
 """
 
 import asyncio
+import logging
 from typing import Any, Dict, List
 
 import polars as pl
@@ -18,6 +19,7 @@ from genetics_viz.components.header import create_header
 from genetics_viz.components.page_link import PageLink
 from genetics_viz.pages.search_form import SearchForm, render_search_form
 from genetics_viz.pages.search_results import SearchResults, render_results
+from genetics_viz.utils import freq
 from genetics_viz.utils.auth import check_auth
 from genetics_viz.utils.column_names import reorder_columns_by_group
 from genetics_viz.utils.data import get_data_store
@@ -55,6 +57,9 @@ from genetics_viz.utils.search_rows import (
 )
 from genetics_viz.utils.view_presets import VIEW_PRESETS
 from genetics_viz.utils.wisecondorx import parse_wisecondorx_bed
+
+
+logger = logging.getLogger(__name__)
 
 
 @ui.page("/search/{cohort_name}")
@@ -161,6 +166,13 @@ def search_cohort_page(cohort_name: str, request: Request) -> None:
     except Exception as e:
         with ui.column().classes("w-full px-6 py-6"):
             _show_error(e)
+
+
+def _join_freq(cohort: Any, rows: List[Dict[str, Any]]) -> Any:
+    """Blocking: the cohort's freq version, its columns set on ``rows``."""
+    version = freq.cohort_freq_version(cohort)
+    freq.add_freq_columns(version, rows)
+    return version
 
 
 def _show_error(e: Exception) -> None:
@@ -328,6 +340,21 @@ async def _run_search(
                 )
             )
 
+        # The cohort's frequencies on the Wombat rows (the freq step)
+        freq_version = None
+        wombat_rows = [r for r in all_rows if r.get("_source_type") == "wombat"]
+        if wombat_rows:
+            try:
+                freq_version = await asyncio.to_thread(_join_freq, cohort, wombat_rows)
+            except Exception:
+                logger.warning(
+                    "Cannot read the cohort frequencies of %s",
+                    cohort_name,
+                    exc_info=True,
+                )
+        with_freq = freq_version is not None and freq_version.supported
+        presets = freq.presets_with_freq(VIEW_PRESETS) if with_freq else VIEW_PRESETS
+
         await step(85, "Rendering table...")
 
         notify_unknown_terms(unknown_consequences, unknown_clinvar_terms)
@@ -335,10 +362,11 @@ async def _run_search(
         # Group same-group columns together
         all_columns = reorder_columns_by_group(
             result_columns(wombat_filtered, wcx_filtered)
+            + (freq.FREQ_COLUMNS if with_freq else [])
         )
 
         # Auto-select preset based on component mix; its columns, else defaults
-        preset = initial_preset(components, source_files, VIEW_PRESETS)
+        preset = initial_preset(components, source_files, presets)
         initial_selected = [
             col for col in preset.get("columns", []) if col in all_columns
         ]
@@ -371,6 +399,8 @@ async def _run_search(
                     data_dir=store.data_dir,
                     page_client=page_client,
                     pedigree=pedigree_data,
+                    presets=presets,
+                    freq_version=freq_version,
                 )
             )
 
