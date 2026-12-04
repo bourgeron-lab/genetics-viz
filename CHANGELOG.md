@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-04
+
 ### Added
 - **Filter on the cohort frequencies** (ghfc-ngs `freq` step): a maximum founders' AF and a maximum number of carrier families.
   - **The family SNVs/Indels tab**: in the Filters card, kept in the page link. The family counts as one carrier family, so 1 keeps the variants private to it.
