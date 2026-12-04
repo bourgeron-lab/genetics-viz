@@ -23,9 +23,11 @@ def _n(value: Any) -> str:
     return f"{value:,}" if isinstance(value, int) else str(value)
 
 
-def render_freq_note(version: Optional[freq.FreqVersion], family_id: str) -> None:
-    """Above a family's Wombat table: the version its cohort columns come from,
-    and whether this family is counted in it."""
+def render_freq_note(
+    version: Optional[freq.FreqVersion], family_id: Optional[str] = None
+) -> None:
+    """Above a Wombat table: the version its cohort columns come from, and,
+    for a family's table, whether the family is counted in it."""
     if version is None:
         return
     if not version.supported:
@@ -41,7 +43,7 @@ def render_freq_note(version: Optional[freq.FreqVersion], family_id: str) -> Non
             " founders (freq_f_*); AN counts the alleles called with confidence at"
             " the position, for every variant shown"
         )
-    if family_id not in version.families:
+    if family_id is not None and family_id not in version.families:
         ui.label(
             f"Family {family_id} is not counted in v{version.version}: its own variants"
             " show the other families' counts, and AN leaves out its members."

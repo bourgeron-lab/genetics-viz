@@ -270,22 +270,11 @@ def _prepare(
         scope.cohort in gene_index.indexed_cohorts(here),
     )
     columns = list(df.columns)
-    if freq_version is not None and freq_version.supported:
-        try:
-            values = freq.lookup_variants(
-                freq_version, (r.get("Variant") or "" for r in rows)
-            )
-        except Exception:
-            logger.warning(
-                "Cannot read the cohort frequencies %s",
-                freq_version.path,
-                exc_info=True,
-            )
-        else:
-            empty = dict.fromkeys(freq.FREQ_COLUMNS)
-            for row in rows:
-                row.update(values.get(row.get("Variant") or "", empty))
+    try:
+        if freq.add_freq_columns(freq_version, rows):
             columns += freq.FREQ_COLUMNS
+    except Exception:
+        logger.warning("Cannot read the cohort frequencies", exc_info=True)
     not_assessed = 0
     if evidence is not None:
         not_assessed = denovo.add_evidence(rows, evidence)

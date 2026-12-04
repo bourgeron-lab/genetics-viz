@@ -13,6 +13,7 @@ family: a family page reads the user's current one.
 from __future__ import annotations
 
 import csv
+import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,12 +34,15 @@ from genetics_viz.utils.data import (
     dir_label,
     get_static_prefix_map,
 )
+from genetics_viz.utils import freq
 from genetics_viz.utils.diagnostic_files import diagnostic_path, diagnostic_paths
 from genetics_viz.utils.gene_scoring import build_gene_badges, split_genes
 from genetics_viz.utils.str_eh import severity_info, status_info
 from genetics_viz.utils.validation_files import validation_path
 from genetics_viz.utils.validation_status import UNVALIDATED
 from genetics_viz.utils.variant_rows import add_vep_badges, consequence_badges
+
+logger = logging.getLogger(__name__)
 
 #: Curation kinds joined to the index kinds (UPDs name no gene).
 _CURATED = {"snv": "SNV", "sv": "SV", "str": "STR"}
@@ -321,6 +325,49 @@ def snv_variant_rows(carriers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         )
     out.sort(key=lambda r: (-r["Carriers"], r["_pos"]))
     return out
+
+
+def freq_rows(
+    dirs: Dict[str, DirInfo],
+    stores: Dict[str, Any],
+    chrom: str,
+    pos: int,
+    ref: str,
+    alt: str,
+) -> List[Dict[str, Any]]:
+    """The variant's cohort frequencies (the freq step), one row per cohort with
+    a version that counts its chromosome, in the directories ``dirs``.
+
+    A cohort where no counted genome carries it has a row too: AC 0 out of a
+    true AN, which says it was looked for. Each cohort's own accumulator:
+    nothing is pooled across cohorts.
+    """
+    variant = f"{chrom}:{pos}:{ref}:{alt}"
+    rows: List[Dict[str, Any]] = []
+    for path, info in dirs.items():
+        store = stores.get(path)
+        for name, cohort in sorted((getattr(store, "cohorts", None) or {}).items()):
+            try:
+                version = freq.cohort_freq_version(cohort)
+                if version is None or not version.supported:
+                    continue
+                if chrom not in version.chroms:
+                    continue
+                values = freq.lookup_variants(version, [variant]).get(variant) or {}
+            except Exception:
+                logger.warning("Cannot read the frequencies of %s", name, exc_info=True)
+                continue
+            rows.append(
+                {
+                    "_key": f"{path}:{name}",
+                    "Data dir": info.label,
+                    "Cohort": name,
+                    "Version": f"{version.label} v{version.version}",
+                    "Genomes": version.info.get("samples"),
+                    **values,
+                }
+            )
+    return rows
 
 
 def validation_tally(statuses: Counter) -> str:
