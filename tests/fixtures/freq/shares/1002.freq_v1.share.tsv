@@ -1,0 +1,3 @@
+#share	1002.freq_v1.counts.3c2fb2d347cfda4f.parquet	3c2fb2d347cfda4fbe8d2fa8adf757115d1d9ab06754ea8bacbb07e6b49d991d
+sample	mask	mask_sha256	px	ppar	founder	ancestry	platform
+S4	S4.callable_gq20dp10.bed.gz	bd28e69b1b151823805de47600de114214ae130c639df3ae4ff86361afc91388	2	2	1	AFR	novaseq_x

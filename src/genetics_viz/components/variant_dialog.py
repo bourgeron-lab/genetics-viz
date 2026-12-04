@@ -414,7 +414,15 @@ def show_variant_dialog(
                         details_container.set_visibility(False)
 
             # The cohort's allele frequencies by ancestry and platform group
-            render_variant_freq(store.get_cohort(cohort_name), chrom, pos, ref, alt)
+            render_variant_freq(
+                store.get_cohort(cohort_name),
+                chrom,
+                pos,
+                ref,
+                alt,
+                data_dir=store.data_dir,
+                family_id=family_id,
+            )
 
             if variant_data.get("_dnm"):
                 render_evidence_card(variant_data["_dnm"])

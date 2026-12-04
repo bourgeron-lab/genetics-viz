@@ -4,6 +4,7 @@ variant dialog's breakdown by ancestry and platform group (utils/freq.py)."""
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Optional
 
 from nicegui import ui
@@ -50,6 +51,26 @@ def render_freq_note(
         ).classes("text-sm text-amber-800").mark("freq-family-not-counted")
 
 
+def render_outside_note(
+    status: Optional[str], version: Optional[freq.FreqVersion], family_id: str
+) -> None:
+    """Above a family's table: when its own share could not be subtracted."""
+    if version is None or status not in ("no_share", "no_masks"):
+        return
+    if status == "no_share":
+        text = (
+            f"The numbers outside family {family_id} are not shown: its share of"
+            f" v{version.version} (families/…/freq/) is gone or has changed."
+        )
+    else:
+        text = (
+            f"AN outside family {family_id} is not shown: a member's callable mask"
+            f" is gone or has changed since v{version.version}. AC and carrier"
+            " families outside it are."
+        )
+    ui.label(text).classes("text-sm text-amber-800").mark("freq-outside-missing")
+
+
 def _row_cells(row: freq.StratumRow) -> list[str]:
     a, f = row.all, row.fnd
     return [
@@ -67,9 +88,12 @@ _HEADER = [
 ]  # fmt: skip
 
 
-def render_freq_card(breakdown: freq.Breakdown) -> None:
+def render_freq_card(
+    breakdown: freq.Breakdown, outside: Optional[freq.StratumRow] = None
+) -> None:
     """The total and every group with genomes, all members and founders; the
-    platform group of a skew highlighted."""
+    platform group of a skew highlighted. ``outside``: the total less the
+    family the dialog was opened from, under the total."""
     version = breakdown.version
     skewed = {s.stratum for s in (breakdown.skew, breakdown.founder_skew) if s}
     with ui.card().classes("w-full mb-4").mark("freq-card"):
@@ -94,6 +118,8 @@ def render_freq_card(breakdown: freq.Breakdown) -> None:
                         f"color:{freq.COLORS.get('skew_text', '#92400e')}"
                     ).mark("freq-skew")
             rows = [r for r in breakdown.rows if r.partition == "total" or r.samples]
+            if outside is not None:
+                rows.insert(1, outside)
             with (
                 ui.element("div")
                 .classes("grid gap-y-0.5 text-sm")
@@ -127,14 +153,28 @@ def render_freq_card(breakdown: freq.Breakdown) -> None:
                 )
 
 
-def render_variant_freq(cohort: Any, chrom: str, pos: Any, ref: str, alt: str) -> bool:
+def render_variant_freq(
+    cohort: Any,
+    chrom: str,
+    pos: Any,
+    ref: str,
+    alt: str,
+    data_dir: Optional[Path] = None,
+    family_id: Optional[str] = None,
+) -> bool:
     """The variant dialog's card, when the cohort has a version that counts
-    the chromosome. Returns whether it was drawn."""
+    the chromosome; with ``data_dir`` and ``family_id``, a row outside that
+    family. Returns whether it was drawn."""
+    outside = None
     try:
         version = freq.cohort_freq_version(cohort)
         if version is None or not version.supported:
             return False
         breakdown = freq.variant_breakdown(version, chrom, int(pos), ref, alt)
+        if breakdown is not None and data_dir is not None and family_id:
+            key = (chrom, int(pos), ref, alt)
+            share = freq.family_share(version, Path(data_dir), family_id, [key])
+            outside = freq.outside_row(breakdown, share, key)
     except Exception:
         logger.warning(
             "Cannot read the cohort frequencies of %s:%s", chrom, pos, exc_info=True
@@ -142,5 +182,5 @@ def render_variant_freq(cohort: Any, chrom: str, pos: Any, ref: str, alt: str) -
         return False
     if breakdown is None:
         return False
-    render_freq_card(breakdown)
+    render_freq_card(breakdown, outside)
     return True

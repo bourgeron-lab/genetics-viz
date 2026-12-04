@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import csv
 import functools
+import hashlib
 import json
 import logging
 import math
@@ -46,6 +47,7 @@ import yaml
 import zstandard
 
 from .pipeline_params import load_params
+from .sharding import get_family_path, get_sample_path
 
 logger = logging.getLogger(__name__)
 
@@ -351,12 +353,19 @@ def site_rows(
     Filtered per chromosome on its positions' range and the positions, so a
     scan reads only the row groups whose statistics hold them.
     """
+    return _rows_at(version.path / "sites.parquet", keys, columns)
+
+
+def _rows_at(
+    path: Path, keys: Iterable[Key], columns: Optional[Sequence[str]] = None
+) -> Dict[Key, Dict[str, Any]]:
+    """The rows of a parquet sorted on :data:`KEYS` at these variants."""
     by_chrom: Dict[str, set] = {}
     for chrom, pos, _, _ in keys:
         by_chrom.setdefault(chrom, set()).add(pos)
     if not by_chrom:
         return {}
-    lf = pl.scan_parquet(version.path / "sites.parquet")
+    lf = pl.scan_parquet(path)
     if columns is not None:
         lf = lf.select(list(dict.fromkeys([*KEYS, *columns])))
     parts = [
@@ -664,6 +673,330 @@ def variant_breakdown(
     )
 
 
+# ---------------------------------------------------------------------------
+# Outside one family
+# ---------------------------------------------------------------------------
+
+#: chrX's PARs, 0-based half-open, as the step counts them (freq_tables).
+PARS = [(10000, 2781479), (155701382, 156030895)]
+#: The columns :func:`add_outside_columns` sets: the cohort less one family.
+OUT_FIELDS = ("ac", "an", "af", "n_families", "f_ac", "f_an", "f_af", "f_n_families")
+OUT_COLUMNS: List[str] = [f"freq_out_{c}" for c in OUT_FIELDS]
+#: A share's columns read, in :class:`FamilyPart`'s order.
+_PART_COLUMNS = ("ac", "n_hom", "n_hemi", "carrier", "an_fix")
+
+
+@dataclass(frozen=True)
+class Member:
+    """A counted member, as ``manifest.tsv`` gives it."""
+
+    sample: str
+    mask: str
+    mask_sha256: str
+    px: int
+    ppar: int
+    founder: bool
+
+    def ploidy(self, chrom: str, pos: int) -> int:
+        """2 on the autosomes; on chrX ``px``, or ``ppar`` in the PARs (0 for
+        a member of unknown sex: counted on the autosomes only)."""
+        if chrom != "chrX":
+            return 2
+        return self.ppar if any(a <= pos - 1 < b for a, b in PARS) else self.px
+
+
+@dataclass(frozen=True)
+class FamilyEntry:
+    family: str
+    share: str
+    share_sha256: str
+    members: Tuple[Member, ...]
+
+
+_manifest_cache: Dict[str, Dict[str, FamilyEntry]] = {}
+
+
+def manifest(version: FreqVersion) -> Dict[str, FamilyEntry]:
+    """``manifest.tsv`` by family: its share and its counted members."""
+    key = str(version.path)
+    if key not in _manifest_cache:
+        rows: Dict[str, List[Dict[str, str]]] = {}
+        with open(version.path / "manifest.tsv", newline="") as fh:
+            for row in csv.DictReader(fh, delimiter="\t"):
+                rows.setdefault(row["family"], []).append(row)
+        _manifest_cache[key] = {
+            fid: FamilyEntry(
+                fid,
+                rs[0]["share"],
+                rs[0]["share_sha256"],
+                tuple(
+                    Member(
+                        r["sample"],
+                        r["mask"],
+                        r["mask_sha256"],
+                        int(r["px"]),
+                        int(r["ppar"]),
+                        r["founder"] == "1",
+                    )
+                    for r in rs
+                ),
+            )
+            for fid, rs in rows.items()
+        }
+    return _manifest_cache[key]
+
+
+_sha_cache: Dict[Tuple[str, float, int], str] = {}
+
+
+def _sha256(path: Path) -> Optional[str]:
+    """The file's SHA-256, cached on its stat; ``None`` when unreadable."""
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime, st.st_size)
+        if key not in _sha_cache:
+            digest = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(block)
+            _sha_cache[key] = digest.hexdigest()
+        return _sha_cache[key]
+    except OSError:
+        return None
+
+
+@dataclass(frozen=True)
+class FamilyPart:
+    """A family's own part at one variant, of all members or of founders."""
+
+    ac: int
+    n_hom: int
+    n_hemi: int
+    carrier: int
+    an_fix: int
+    #: The alleles its members' masks give; ``None`` when a mask is unreadable.
+    mask: Optional[int]
+
+    def an(self, site_found: bool) -> Optional[int]:
+        """Its part of the AN shown: the masks, less ``an_fix`` where AN comes
+        from the sites (which subtract it), not from the arrays."""
+        if self.mask is None:
+            return None
+        return self.mask - (self.an_fix if site_found else 0)
+
+
+_NO_PART = FamilyPart(0, 0, 0, 0, 0, 0)
+
+
+@dataclass(frozen=True)
+class FamilyShare:
+    """One family's part in a version, at the variants asked for.
+
+    ``status``: ``ok``; ``not_counted`` (not in the manifest: nothing to
+    subtract); ``no_share`` (its share is gone or changed: nothing outside
+    it can be told); ``no_masks`` (a member's mask is gone or changed since
+    the version: AC outside the family, but no AN).
+    """
+
+    family: str
+    status: str
+    samples: int = 0
+    founders: int = 0
+    #: (all members, founders) by variant
+    parts: Dict[Key, Tuple[FamilyPart, FamilyPart]] = field(default_factory=dict)
+
+    @property
+    def usable(self) -> bool:
+        return self.status in ("ok", "not_counted", "no_masks")
+
+
+def _covered(path: Path, chrom: str, positions: Sequence[int]) -> Optional[np.ndarray]:
+    """Whether each 1-based position is in the bgzipped BED's intervals."""
+    import pysam
+
+    out = np.zeros(len(positions), dtype=bool)
+    try:
+        with pysam.TabixFile(str(path)) as tbx:
+            if chrom not in tbx.contigs:
+                return out
+            for i, pos in enumerate(positions):
+                out[i] = next(iter(tbx.fetch(chrom, pos - 1, pos)), None) is not None
+    except (OSError, ValueError):
+        return None
+    return out
+
+
+def _is_versions(version: FreqVersion, path: Path, sha256: str) -> bool:
+    """Whether the file is the one the version counted: a file older than
+    the version's ``freq.json`` is (masks and shares are rewritten, never
+    edited in place); a newer one only if its checksum is the manifest's."""
+    try:
+        made = path.stat().st_mtime
+        if made <= (version.path / "freq.json").stat().st_mtime:
+            return True
+    except OSError:
+        return False
+    return _sha256(path) == sha256
+
+
+def _mask_alleles(
+    version: FreqVersion,
+    data_dir: Path,
+    entry: FamilyEntry,
+    chrom: str,
+    positions: Sequence[int],
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """The alleles the members' masks give at the positions, of all members
+    and of founders; ``None`` when a mask is gone or not the version's."""
+    total = np.zeros(len(positions), dtype=np.int64)
+    founders = np.zeros(len(positions), dtype=np.int64)
+    for m in entry.members:
+        path = get_sample_path(data_dir, m.sample) / "deepvariant" / m.mask
+        if not _is_versions(version, path, m.mask_sha256):
+            return None
+        covered = _covered(path, chrom, positions)
+        if covered is None:
+            return None
+        ploidy = np.array([m.ploidy(chrom, p) for p in positions], dtype=np.int64)
+        alleles = covered * ploidy
+        total += alleles
+        if m.founder:
+            founders += alleles
+    return total, founders
+
+
+def family_share(
+    version: FreqVersion, data_dir: Path, family_id: str, keys: Iterable[Key]
+) -> FamilyShare:
+    """A family's part at these variants: from its share (AC, carriers,
+    ``an_fix``) and its members' callable masks (AN). Both files are named by
+    the version's manifest; one written after the version must have its
+    checksum (:func:`_is_versions`)."""
+    entry = manifest(version).get(family_id)
+    if entry is None:
+        return FamilyShare(family_id, "not_counted")
+    samples = len(entry.members)
+    founders = sum(m.founder for m in entry.members)
+    share_path = get_family_path(data_dir, family_id) / "freq" / entry.share
+    if not _is_versions(version, share_path, entry.share_sha256):
+        logger.warning("The freq share %s is gone or changed", share_path)
+        return FamilyShare(family_id, "no_share", samples, founders)
+    counted = set(version.chroms)
+    keys = [k for k in dict.fromkeys(keys) if k[0] in counted]
+    columns = [f"{p}{c}" for p in ("", "f_") for c in _PART_COLUMNS]
+    rows = _rows_at(share_path, keys, columns)
+    status = "ok"
+    by_chrom: Dict[str, List[Key]] = {}
+    for k in keys:
+        by_chrom.setdefault(k[0], []).append(k)
+    parts: Dict[Key, Tuple[FamilyPart, FamilyPart]] = {}
+    for chrom, ks in by_chrom.items():
+        positions = sorted({k[1] for k in ks})
+        masks = _mask_alleles(version, data_dir, entry, chrom, positions)
+        if masks is None:
+            status = "no_masks"
+        at = {p: i for i, p in enumerate(positions)}
+        for k in ks:
+            row = rows.get(k) or {}
+            parts[k] = tuple(  # type: ignore[assignment]
+                FamilyPart(
+                    *(int(row.get(f"{prefix}{c}") or 0) for c in _PART_COLUMNS),
+                    mask=None if masks is None else int(masks[j][at[k[1]]]),
+                )
+                for j, prefix in enumerate(("", "f_"))
+            )
+    return FamilyShare(family_id, status, samples, founders, parts)
+
+
+def _minus(total: Any, part: Any) -> Optional[int]:
+    return None if total is None or part is None else int(total) - int(part)
+
+
+def _af(ac: Optional[int], an: Optional[int]) -> Optional[float]:
+    return round(ac / an, 6) if ac is not None and an else None
+
+
+def outside_values(
+    cohort: Mapping[str, Any], share: FamilyShare, key: Key
+) -> Dict[str, Any]:
+    """:data:`OUT_COLUMNS` from a row's :data:`FREQ_COLUMNS`: the cohort's
+    numbers less the family's part."""
+    out: Dict[str, Any] = dict.fromkeys(OUT_COLUMNS)
+    if not share.usable:
+        return out
+    pair = share.parts.get(key, (_NO_PART, _NO_PART))
+    if share.status == "not_counted":
+        pair = (_NO_PART, _NO_PART)
+    for prefix, part in zip(("", "f_"), pair):
+        ac = cohort.get(f"freq_{prefix}ac")
+        if ac is None:  # a chromosome the version does not count
+            continue
+        an = _minus(cohort.get(f"freq_{prefix}an"), part.an(site_found=ac > 0))
+        out_ac = _minus(ac, part.ac)
+        out[f"freq_out_{prefix}ac"] = out_ac
+        out[f"freq_out_{prefix}an"] = an
+        out[f"freq_out_{prefix}af"] = _af(out_ac, an)
+        out[f"freq_out_{prefix}n_families"] = _minus(
+            cohort.get(f"freq_{prefix}n_families"), part.carrier
+        )
+    return out
+
+
+def add_outside_columns(
+    version: Optional[FreqVersion],
+    data_dir: Path,
+    family_id: str,
+    rows: Iterable[Dict[str, Any]],
+    key: str = "Variant",
+) -> Optional[FamilyShare]:
+    """Set :data:`OUT_COLUMNS` on rows that have :data:`FREQ_COLUMNS`. Returns
+    the family's share (its ``status`` tells what could be subtracted), or
+    ``None`` without a version this app reads."""
+    if version is None or not version.supported:
+        return None
+    rows = list(rows)
+    keys = {r.get(key) or "": parse_variant(r.get(key) or "") for r in rows}
+    share = family_share(
+        version, data_dir, family_id, [k for k in keys.values() if k is not None]
+    )
+    for row in rows:
+        k = keys[row.get(key) or ""]
+        row.update(outside_values(row, share, k) if k else dict.fromkeys(OUT_COLUMNS))
+    return share
+
+
+def outside_row(
+    breakdown: Breakdown, share: FamilyShare, key: Key
+) -> Optional[StratumRow]:
+    """The variant dialog's row of the cohort less the family, under its total."""
+    if share.status not in ("ok", "no_masks"):
+        return None
+    total = breakdown.rows[0]
+    pair = share.parts.get(key, (_NO_PART, _NO_PART))
+
+    def counts(c: Counts, part: FamilyPart) -> Counts:
+        ac = _minus(c.ac, part.ac)
+        an = _minus(c.an, part.an(site_found=breakdown.found))
+        return Counts(
+            ac,
+            an,
+            _af(ac, an),
+            _minus(c.n_hom, part.n_hom),
+            _minus(c.n_hemi, part.n_hemi),
+            _minus(c.n_families, part.carrier),
+        )
+
+    return StratumRow(
+        "outside",
+        f"Outside family {share.family}",
+        "outside",
+        total.samples - share.samples,
+        total.founders - share.founders,
+        counts(total.all, pair[0]),
+        counts(total.fnd, pair[1]),
+    )
+
+
 def presets_with_freq(presets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The view presets with ``preset_replaces`` applied (a cohort with a version)."""
     out = []
@@ -681,4 +1014,6 @@ def clear_freq_cache() -> None:
     """Forget the versions, indexes and frames read (tests)."""
     _version_cache.clear()
     _index_cache.clear()
+    _manifest_cache.clear()
+    _sha_cache.clear()
     _frame.cache_clear()

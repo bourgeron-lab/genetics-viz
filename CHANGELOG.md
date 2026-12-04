@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Cohort frequencies outside the family** (ghfc-ngs `freq` step): on the family SNVs/Indels tab, AC, AN, AF and carrier families of the cohort without the family's own genomes, for all members and founders (Columns: "Outside family"), and an "Outside family" row in the variant dialog's cohort frequency card. A variant only this family carries reads AC 0 outside it, with a true AN.
+  - AN outside the family needs its members' callable masks: when one is gone or has changed since the version, AN and AF outside are left empty and a line says so.
+
 ## [0.49.0] - 2026-12-04
 
 ### Added

@@ -420,3 +420,92 @@ def test_search_components_apply_their_own_bounds():
     assert sr.wombat_row_passes(common, [strict, loose])
     # Before the join (no freq_* yet) the bounds keep every row
     assert sr.wombat_row_passes({"Validation": None}, [strict])
+
+
+# ---------------------------------------------------------------------------
+# Outside one family: the cohort less its share and its members' masks
+# ---------------------------------------------------------------------------
+
+_OUTSIDE = ["chr7:32100000:A:G", "chr2:2000:G:T", "chrX:70000000:T:C", "chrY:100:A:C"]
+
+
+def _outside(version: freq.FreqVersion, data: Path, family: str = "1001"):
+    rows = [{"Variant": v} for v in _OUTSIDE]
+    freq.add_freq_columns(version, rows)
+    share = freq.add_outside_columns(version, data, family, rows)
+    out = {
+        r["Variant"]: {c[len("freq_out_") :]: r[c] for c in freq.OUT_COLUMNS}
+        for r in rows
+    }
+    return share, out
+
+
+def test_outside_the_family(tmp_path: Path, version: freq.FreqVersion) -> None:
+    share, out = _outside(version, tmp_path)
+    assert (share.status, share.samples, share.founders) == ("ok", 3, 2)
+    # FX01 alone carries it outside 1001 (5 alleles); 1001's 3 genomes: AN 36 - 6
+    assert out["chr7:32100000:A:G"] == {
+        "ac": 5, "an": 30, "af": 0.166667, "n_families": 1,
+        "f_ac": 3, "f_an": 20, "f_af": 0.15, "f_n_families": 1,
+    }  # fmt: skip
+    # No site, no share row: AN less the members' masks
+    assert out["chr2:2000:G:T"]["an"] == 34 - 6
+    assert out["chr2:2000:G:T"]["f_an"] == 22 - 4
+    # chrX outside the PARs: S1 and S3 (XY) 1 allele each, S2 (XX) 2
+    assert (out["chrX:70000000:T:C"]["ac"], out["chrX:70000000:T:C"]["an"]) == (1, 23)
+    assert out["chrX:70000000:T:C"]["f_an"] == 18 - 3
+    assert set(out["chrY:100:A:C"].values()) == {None}
+
+
+def test_outside_a_family_not_counted(
+    tmp_path: Path, version: freq.FreqVersion
+) -> None:
+    rows = [{"Variant": "chr7:32100000:A:G"}]
+    freq.add_freq_columns(version, rows)
+    share = freq.add_outside_columns(version, tmp_path, "NOT-COUNTED", rows)
+    assert share.status == "not_counted"
+    assert (rows[0]["freq_out_ac"], rows[0]["freq_out_an"]) == (7, 36)
+
+
+def test_outside_without_the_share(tmp_path: Path, version: freq.FreqVersion) -> None:
+    for f in (tmp_path / "families" / "1001" / "freq").glob("*.parquet"):
+        f.unlink()
+    share, out = _outside(version, tmp_path)
+    assert share.status == "no_share"
+    assert set(out["chr7:32100000:A:G"].values()) == {None}
+
+
+def test_outside_with_a_changed_mask(tmp_path: Path, version: freq.FreqVersion) -> None:
+    mask = tmp_path / "samples" / "S2" / "deepvariant" / "S2.callable_gq20dp10.bed.gz"
+    mask.write_bytes(
+        mask.read_bytes() + b"\0"
+    )  # newer than the version, not its checksum
+    later = (version.path / "freq.json").stat().st_mtime + 60
+    os.utime(mask, (later, later))
+    share, out = _outside(version, tmp_path)
+    assert share.status == "no_masks"
+    got = out["chr7:32100000:A:G"]
+    assert (got["ac"], got["n_families"], got["an"], got["af"]) == (5, 1, None, None)
+
+
+def test_member_ploidy_in_and_outside_the_pars() -> None:
+    xy = freq.Member("S", "m", "x", px=1, ppar=2, founder=True)
+    unknown = freq.Member("S", "m", "x", px=0, ppar=0, founder=True)
+    assert xy.ploidy("chr1", 5) == 2
+    assert xy.ploidy("chrX", 10_001) == 2  # PAR1 starts at 10,001
+    assert xy.ploidy("chrX", 10_000) == 1
+    assert xy.ploidy("chrX", 70_000_000) == 1
+    assert unknown.ploidy("chrX", 70_000_000) == 0 and unknown.ploidy("chr2", 1) == 2
+
+
+def test_outside_row_of_the_dialog(tmp_path: Path, version: freq.FreqVersion) -> None:
+    key = ("chr7", 32100000, "A", "G")
+    breakdown = freq.variant_breakdown(version, *key)
+    share = freq.family_share(version, tmp_path, "1001", [key])
+    row = freq.outside_row(breakdown, share, key)
+    assert row.label == "Outside family 1001"
+    assert (row.samples, row.founders) == (15, 10)
+    assert (row.all.ac, row.all.an, row.all.n_families) == (5, 30, 1)
+    assert (row.fnd.ac, row.fnd.an) == (3, 20)
+    missing = freq.family_share(version, tmp_path, "NOT-COUNTED", [key])
+    assert freq.outside_row(breakdown, missing, key) is None

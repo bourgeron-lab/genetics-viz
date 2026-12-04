@@ -28,7 +28,7 @@ from genetics_viz.components.column_selector import build_column_selector
 from genetics_viz.components.diagnostic_dialog import show_diagnostic_dialog
 from genetics_viz.components.download_button import Download, download_button
 from genetics_viz.components.filters import notify_unknown_terms
-from genetics_viz.components.freq_card import render_freq_note
+from genetics_viz.components.freq_card import render_freq_note, render_outside_note
 from genetics_viz.components.page_link import PageLink, decode_sorting, encode_sorting
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.components.variant_dialog import show_variant_dialog
@@ -213,6 +213,9 @@ class _Prepared:
     unknown_clinvar: Any
     #: Rows the denovo step has no evidence for (with its tables only).
     not_assessed: int = 0
+    #: What could be subtracted for the numbers outside the family
+    #: (``freq.FamilyShare.status``), with the cohort's frequencies.
+    outside: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -270,9 +273,13 @@ def _prepare(
         scope.cohort in gene_index.indexed_cohorts(here),
     )
     columns = list(df.columns)
+    outside = None
     try:
         if freq.add_freq_columns(freq_version, rows):
             columns += freq.FREQ_COLUMNS
+            share = freq.add_outside_columns(freq_version, data_dir, family_id, rows)
+            columns += freq.OUT_COLUMNS
+            outside = share.status if share is not None else None
     except Exception:
         logger.warning("Cannot read the cohort frequencies", exc_info=True)
     not_assessed = 0
@@ -286,6 +293,7 @@ def _prepare(
         unknown_consequences,
         unknown_clinvar,
         not_assessed,
+        outside,
     )
 
 
@@ -769,6 +777,7 @@ def _render_prepared(
     config_name = wf["wombat_config"]
     wombat_link = tab.link
     notify_unknown_terms(prepared.unknown_consequences, prepared.unknown_clinvar)
+    render_outside_note(prepared.outside, tab.freq_version, tab.family_id)
     with_denovo = tab.evidence_for(key) is not None
 
     all_columns = wombat_columns(prepared.df_columns)
