@@ -2616,4 +2616,21 @@ def add_freq(data: Path, cohort: str = "DEMO", current: Optional[str] = "v2") ->
     (label_dir / "v3").mkdir()
     if current is not None:
         (label_dir / "current").write_text(current + "\n")
+    add_freq_shares(data)
     return label_dir
+
+
+def add_freq_shares(data: Path) -> None:
+    """The DEMO families' freq shares and their members' callable masks, where
+    the pipeline writes them: ``families/…/<FID>/freq/`` and
+    ``samples/…/<ID>/deepvariant/``."""
+    from genetics_viz.utils.sharding import get_family_path, get_sample_path
+
+    for f in sorted((FREQ_FIXTURE.parent / "shares").iterdir()):
+        dest = get_family_path(data, f.name.split(f".{FREQ_LABEL}.")[0]) / "freq"
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy(f, dest / f.name)
+    for f in sorted((FREQ_FIXTURE.parent / "masks").iterdir()):
+        dest = get_sample_path(data, f.name.split(".")[0]) / "deepvariant"
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy(f, dest / f.name)

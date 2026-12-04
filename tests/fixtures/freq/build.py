@@ -23,6 +23,10 @@ What the fixture is for:
   child) has no platform label, so it counts in no platform group, and
   ``anc_maghreb.founders`` has nobody: an empty frame list and a zero-byte
   file, which read as zeros.
+
+Beside ``v2/``, the families' shares (``shares/``) and the members' callable
+masks (``masks/``) of datagen's three families, for the numbers outside a
+family; ``datagen.add_freq`` puts them where the pipeline writes them.
 """
 
 import shutil
@@ -88,6 +92,8 @@ RECORDS = {
 
 #: Everyone callable everywhere, except S4 around chr2:2000.
 GAPS = {"S4": ("chr2", 1500, 2500)}
+#: The families whose shares and masks are kept: datagen's own.
+DATAGEN_FAMILIES = ("1001", "1002", "AU-X-1")
 
 
 def sh(cmd: str, cwd: Path) -> None:
@@ -168,13 +174,25 @@ def main(ghfc_ngs: Path) -> None:
             work,
         )
         out = HERE / "v2"
-        if out.exists():
-            shutil.rmtree(out)
+        for d in (out, HERE / "shares", HERE / "masks"):
+            if d.exists():
+                shutil.rmtree(d)
         # counts.parquet is the accumulator's numerator, which no reader needs
         shutil.copytree(
             work / "v2", out, ignore=shutil.ignore_patterns("counts.parquet")
         )
-    print(f"wrote {out}")
+        (HERE / "shares").mkdir()
+        (HERE / "masks").mkdir()
+        for fid in DATAGEN_FAMILIES:
+            for f in (work / "shares").glob(f"{fid}.{LABEL}.*"):
+                if f.suffix == ".parquet" or f.name.endswith(".share.tsv"):
+                    shutil.copy(f, HERE / "shares" / f.name)
+            for m in MEMBERS:
+                if m[0] == fid:
+                    for ext in ("", ".tbi"):
+                        name = f"{m[1]}.callable_gq20dp10.bed.gz{ext}"
+                        shutil.copy(work / name, HERE / "masks" / name)
+    print(f"wrote {out}, shares/ and masks/")
 
 
 if __name__ == "__main__":

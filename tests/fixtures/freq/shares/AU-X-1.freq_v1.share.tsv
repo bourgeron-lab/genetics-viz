@@ -1,0 +1,4 @@
+#share	AU-X-1.freq_v1.counts.3c2fb2d347cfda4f.parquet	3c2fb2d347cfda4fbe8d2fa8adf757115d1d9ab06754ea8bacbb07e6b49d991d
+sample	mask	mask_sha256	px	ppar	founder	ancestry	platform
+S5	S5.callable_gq20dp10.bed.gz	7302411c67c43726fd3a4f4b577682817c20c5b2e33665510b23500ad82e6a94	1	2	1	EUR	hiseq_x
+S6	S6.callable_gq20dp10.bed.gz	7302411c67c43726fd3a4f4b577682817c20c5b2e33665510b23500ad82e6a94	2	2	0	MAGHREB	unknown

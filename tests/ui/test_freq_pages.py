@@ -84,6 +84,36 @@ async def test_without_the_step_the_bounds_are_not_offered(user, data_dir, monke
     await user.should_not_see(marker="wombat-max-families")
 
 
+async def test_family_tab_shows_the_numbers_outside_the_family(
+    user, data_dir, monkeypatch
+):
+    datagen.add_freq(data_dir)
+    await login(user, "reader")
+    tables = capture_tables(monkeypatch)
+    await user.open(DEFAULT)
+    table = await _table(tables)
+    assert "freq_out_f_af" in table["columns"]
+    skewed = _by_variant(table)["chr7:32100000:A:G"]
+    assert (skewed["freq_out_ac"], skewed["freq_out_an"]) == (5, 30)
+    assert skewed["freq_out_n_families"] == 1
+    await user.should_not_see(marker="freq-outside-missing")
+
+
+async def test_a_missing_share_is_said(user, data_dir, monkeypatch):
+    from genetics_viz.utils.sharding import get_family_path
+
+    datagen.add_freq(data_dir)
+    for f in (get_family_path(data_dir, "1001") / "freq").glob("*.parquet"):
+        f.unlink()
+    await login(user, "reader")
+    tables = capture_tables(monkeypatch)
+    await user.open(DEFAULT)
+    await user.should_see(marker="freq-outside-missing", retries=30)
+    table = await _table(tables)
+    assert table["rows"][0]["freq_out_ac"] is None
+    assert table["rows"][0]["freq_ac"] is not None
+
+
 async def test_without_the_step_nothing_changes(user, data_dir, monkeypatch):
     await login(user, "reader")
     tables = capture_tables(monkeypatch)
@@ -138,6 +168,7 @@ async def test_variant_dialog_breakdown_and_skew(user, data_dir, monkeypatch):
     await user.should_see("Admixed American")
     await user.should_see("NovaSeq 6000")
     await user.should_not_see(marker="freq-no-site")
+    await user.should_see("Outside family 1001")
 
 
 async def test_variant_dialog_without_a_site(user, data_dir, monkeypatch):

@@ -35,7 +35,7 @@ from genetics_viz.utils.gene_scoring import (
     get_gene_scorer,
     split_genes,
 )
-from genetics_viz.utils.freq import FREQ_COLUMNS
+from genetics_viz.utils.freq import FREQ_COLUMNS, OUT_COLUMNS
 from genetics_viz.utils.genetrek import get_snapshot
 from genetics_viz.utils.inheritance import annotate_moi, family_pedigree
 from genetics_viz.utils.variant_rows import add_score_badges, add_vep_badges
@@ -188,9 +188,10 @@ def wombat_columns(df_columns: List[str]) -> List[str]:
     ``df_columns`` are the aggregated table's. The coordinates are folded into
     Variant; ``n_grouped`` and the ``_`` columns (the picked HGVS, for
     diagnostics) are not shown. The cohort frequencies (``utils/freq.py``, when
-    the cohort has them) and the variant counts come before the curation.
+    the cohort has them, then the same outside the family) and the variant
+    counts come before the curation.
     """
-    freq_cols = [c for c in FREQ_COLUMNS if c in df_columns]
+    freq_cols = [c for c in FREQ_COLUMNS + OUT_COLUMNS if c in df_columns]
     return reorder_columns_by_group(
         ["Variant", "MOI"]
         + [
@@ -200,6 +201,7 @@ def wombat_columns(df_columns: List[str]) -> List[str]:
             and not col.startswith("_")
             and col not in COUNT_COLUMNS
             and col not in FREQ_COLUMNS
+            and col not in OUT_COLUMNS
         ]
         + freq_cols
         + COUNT_COLUMNS

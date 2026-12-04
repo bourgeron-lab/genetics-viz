@@ -1,0 +1,5 @@
+#share	1001.freq_v1.counts.09e50b7a6469fe46.parquet	09e50b7a6469fe46c91bd308aba4b17ab15336b03fab095c11ed8da909d6e317
+sample	mask	mask_sha256	px	ppar	founder	ancestry	platform
+S1	S1.callable_gq20dp10.bed.gz	7302411c67c43726fd3a4f4b577682817c20c5b2e33665510b23500ad82e6a94	1	2	1	EUR	novaseq_6000
+S2	S2.callable_gq20dp10.bed.gz	7302411c67c43726fd3a4f4b577682817c20c5b2e33665510b23500ad82e6a94	2	2	1	EUR	novaseq_6000
+S3	S3.callable_gq20dp10.bed.gz	7302411c67c43726fd3a4f4b577682817c20c5b2e33665510b23500ad82e6a94	1	2	0	EUR	novaseq_6000

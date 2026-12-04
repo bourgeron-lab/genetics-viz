@@ -418,6 +418,39 @@ freq_f_grpmax_af:
   name: "grpmax AF"
   type: float
   group: "Cohort freq. founders"
+# ... less the family's own share (utils/freq.py add_outside_columns)
+freq_out_ac:
+  name: "AC"
+  type: int
+  group: "Outside family"
+freq_out_an:
+  name: "AN"
+  type: int
+  group: "Outside family"
+freq_out_af:
+  name: "AF"
+  type: float
+  group: "Outside family"
+freq_out_n_families:
+  name: "families"
+  type: int
+  group: "Outside family"
+freq_out_f_ac:
+  name: "AC"
+  type: int
+  group: "Outside family founders"
+freq_out_f_an:
+  name: "AN"
+  type: int
+  group: "Outside family founders"
+freq_out_f_af:
+  name: "AF"
+  type: float
+  group: "Outside family founders"
+freq_out_f_n_families:
+  name: "families"
+  type: int
+  group: "Outside family founders"
 # Family Wombat tables: from the gene index's variant counts (cohort tables)
 cohort_carriers:
   name: "carriers"
