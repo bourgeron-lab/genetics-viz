@@ -89,6 +89,21 @@ def test_wombat_filters_round_trip():
     assert link.params == {}
 
 
+def test_wombat_freq_bounds_round_trip():
+    from genetics_viz.pages.cohort.components import wombat_filters as wf
+
+    filters = wf.WombatFilters()
+    filters.max_f_af["value"] = 0.01
+    filters.max_families["value"] = 1
+    link = pl.PageLink("/p", {})
+    wf.filters_to_link(filters, link)
+    assert link.params == {"wfaf": "0.01", "wfam": "1"}
+    assert wf.filters_from_link(pl.PageLink("/p", link.params)) == filters
+    # A hand-edited link: what is not a number of at least 0 is dropped
+    junk = wf.filters_from_link(pl.PageLink("/p", {"wfaf": "x", "wfam": "-2"}))
+    assert junk.max_f_af["value"] is None and junk.max_families["value"] is None
+
+
 def test_search_form_round_trip():
     from genetics_viz.utils import search_rows as sr
 
@@ -110,9 +125,35 @@ def test_search_form_round_trip():
     assert components[0]["locus"]["value"] == "SHANK3"
     assert components[0]["exclude_lcr"]["value"] is False
     assert components[1]["ratio_min"]["value"] == 0.3
+    assert components[0]["max_f_af"]["value"] is None
     assert back.exclude_samples["value"] == ["S2"]
     assert sr.form_from_link("not json", wombat, wcx) is None
     assert sr.form_from_link(None, wombat, wcx) is None
+
+
+def test_search_form_freq_bounds_round_trip():
+    import json
+
+    from genetics_viz.utils import search_rows as sr
+
+    wombat = [{"parent_dir": "/srv/x", "display_name": "default"}]
+    comp = sr.new_wombat_component(sr.source_key(wombat[0]))
+    comp["max_f_af"]["value"] = 0.005
+    comp["max_families"]["value"] = 2
+    raw = sr.form_to_link([comp], sr.IndividualFilters(), wombat)
+    assert json.loads(raw)["c"][0] == {
+        "t": "w",
+        "src": "default",
+        "faf": 0.005,
+        "fam": 2,
+    }
+    components, _ = sr.form_from_link(raw, wombat, [])
+    assert components[0]["max_f_af"]["value"] == 0.005
+    assert components[0]["max_families"]["value"] == 2
+    bad = json.dumps({"c": [{"t": "w", "faf": "lots", "fam": 1.7}]})
+    components, _ = sr.form_from_link(bad, wombat, [])
+    assert components[0]["max_f_af"]["value"] is None
+    assert components[0]["max_families"]["value"] == 1
 
 
 def test_cohort_filters_round_trip():

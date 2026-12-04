@@ -46,6 +46,8 @@ from genetics_viz.utils.variant_rows import (
     add_score_badges,
     add_vep_badges,
     consequences_selected,
+    freq_bound,
+    freq_passes,
     gnomad_filtered,
     in_gnomad_wgs,
     in_lcr,
@@ -154,6 +156,9 @@ def new_wombat_component(source: str = "") -> Dict[str, Any]:
         "exclude_lcr": {"value": True},
         "exclude_gnomad": {"value": True},
         "exclude_gnomad_wgs": {"value": False},
+        # Cohort-frequency maxima (the freq step's ``freq_*`` columns)
+        "max_f_af": {"value": None},
+        "max_families": {"value": None},
     }
 
 
@@ -520,7 +525,9 @@ def _person_fields(
 def wombat_row_passes(row: Dict[str, Any], comps: List[Dict[str, Any]]) -> bool:
     """Check if a wombat row passes at least one component's filters.
 
-    A row passes if ANY wombat component would keep it.
+    A row passes if ANY wombat component would keep it. The frequency maxima
+    pass a row without the ``freq_*`` columns: the page joins them once the
+    rows are built, then checks again (:func:`uses_freq_bounds`).
     """
     return any(
         consequences_selected(row, wc["impacts"]["value"])
@@ -528,7 +535,25 @@ def wombat_row_passes(row: Dict[str, Any], comps: List[Dict[str, Any]]) -> bool:
         and not (wc["exclude_gnomad"]["value"] and gnomad_filtered(row))
         and not (wc["exclude_gnomad_wgs"]["value"] and in_gnomad_wgs(row))
         and status_selected(row.get("Validation"), wc["validations"]["value"])
+        and freq_passes(row, *_freq_bounds(wc))
         for wc in comps
+    )
+
+
+def _freq_bounds(comp: Dict[str, Any]) -> Tuple[Any, Any]:
+    return (
+        comp.get("max_f_af", {}).get("value"),
+        comp.get("max_families", {}).get("value"),
+    )
+
+
+def uses_freq_bounds(comps: List[Dict[str, Any]]) -> bool:
+    """Whether a wombat component sets a cohort-frequency maximum."""
+    return any(
+        bound is not None
+        for wc in comps
+        if wc.get("type") == "wombat"
+        for bound in _freq_bounds(wc)
     )
 
 
@@ -784,6 +809,8 @@ _WOMBAT_LINK = {
     "exclude_lcr": "lcr",
     "exclude_gnomad": "gnomad",
     "exclude_gnomad_wgs": "wgs",
+    "max_f_af": "faf",
+    "max_families": "fam",
 }
 _WCX_LINK = {"exonic_only": "exonic", "ratio_min": "rmin", "ratio_max": "rmax"}
 
@@ -880,6 +907,11 @@ def form_from_link(
         for box, key in (_WOMBAT_LINK if is_wombat else _WCX_LINK).items():
             if key in entry:
                 comp[box]["value"] = entry[key]
+        if is_wombat:
+            comp["max_f_af"]["value"] = freq_bound(comp["max_f_af"]["value"])
+            comp["max_families"]["value"] = freq_bound(
+                comp["max_families"]["value"], integer=True
+            )
         components.append(comp)
     individuals = IndividualFilters()
     ind = data.get("i") or {}

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Filter on the cohort frequencies** (ghfc-ngs `freq` step): a maximum founders' AF and a maximum number of carrier families.
+  - **The family SNVs/Indels tab**: in the Filters card, kept in the page link. The family counts as one carrier family, so 1 keeps the variants private to it.
+  - **Search**: per Wombat component, kept in the search link.
+  - Variants the version does not count (chrY, chrM) are kept. Cohorts without frequencies do not show the inputs.
+
 ## [0.48.0] - 2026-12-04
 
 ### Added
