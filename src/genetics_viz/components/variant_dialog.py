@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional
 from nicegui import ui
 
 from genetics_viz.components.denovo_evidence import render_evidence_card
+from genetics_viz.components.freq_card import render_variant_freq
 
 from genetics_viz.models import is_dummy_id
 from genetics_viz.utils.data import get_data_store, get_static_prefix
@@ -360,13 +361,13 @@ def show_variant_dialog(
                                     sanitize=False,
                                 )
 
-                    # The denovo step's evidence has its own card below;
-                    # ``_`` fields are internal.
+                    # The denovo step's evidence and the cohort frequencies
+                    # have their own cards below; ``_`` fields are internal.
                     other_fields = {
                         k: v
                         for k, v in variant_data.items()
                         if k not in excluded_fields
-                        and not k.startswith(("_", "dnm_", "Dnm"))
+                        and not k.startswith(("_", "dnm_", "Dnm", "freq_"))
                     }
 
                     if other_fields:
@@ -411,6 +412,9 @@ def show_variant_dialog(
                                             ).classes("text-sm text-gray-800 break-all")
 
                         details_container.set_visibility(False)
+
+            # The cohort's allele frequencies by ancestry and platform group
+            render_variant_freq(store.get_cohort(cohort_name), chrom, pos, ref, alt)
 
             if variant_data.get("_dnm"):
                 render_evidence_card(variant_data["_dnm"])

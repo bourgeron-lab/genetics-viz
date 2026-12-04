@@ -21,7 +21,7 @@ Deliberate exceptions to "ECharts for plots": the cohort PGS violins in `cohort_
 ## Tests and CI
 
 - `tests/datagen.py` builds a synthetic data directory and reference bundle in `tmp_path`. CI has no access to the data mount, so every test runs on it. When a new file format is read, extend `datagen` in the format the pipeline actually writes.
-- `tests/conftest.py` resets all module-level state before and after each test: the config singleton, the data store registry, the stat-keyed caches, the GeneTrek snapshot, the preferences cache, the per-user gene scorers, the login throttle, the gene index manifests, the Vedette table cache, the UPD tables cache, the cohort SV calls cache, the family statuses cache and the pedigree consistency cache. A new module-level cache must be added to `_reset_globals`, or tests will depend on their order.
+- `tests/conftest.py` resets all module-level state before and after each test: the config singleton, the data store registry, the stat-keyed caches, the GeneTrek snapshot, the preferences cache, the per-user gene scorers, the login throttle, the gene index manifests, the Vedette table cache, the UPD tables cache, the cohort SV calls cache, the family statuses cache, the pedigree consistency cache and the freq versions, AN indexes and frames. A new module-level cache must be added to `_reset_globals`, or tests will depend on their order.
 - An autouse fixture makes any `urlopen` fail, so no test can reach GitHub by accident.
 - **UI tests** (`tests/ui/`) use NiceGUI's user simulation: no browser, timers run for real.
   - `tests/ui/app_main.py` purges `genetics_viz` from `sys.modules` and boots the app again for each test. NiceGUI's per-test reset removes every route, so without the purge nothing would be registered from the second test on.
@@ -72,6 +72,7 @@ src/genetics_viz/
     tab_groups.py                 # Tab rows in captioned groups, no icons (cohort and family pages)
     family_tabs.py                # Family pages' tab bar: groups, link value, label, tooltip per tab, older link values
     denovo_evidence.py            # Variant dialog: the denovo step's evidence card for one candidate
+    freq_card.py                  # freq step: the Wombat tab's version note, the variant dialog's breakdown by ancestry/platform group
     tab_badge.py                  # Counts on tabs: the family page's review badges (TabBadge), the cohort page's (TabPills)
     page_link.py                  # Shareable links: tab and filter state in the URL query (PageLink)
     diagnostic_dialog.py          # Diagnostic review dialog: five tiers, ACMG checklist (SNV, SV), history
@@ -92,6 +93,7 @@ src/genetics_viz/
     inheritance.yaml              # MOI flag: GeneTrek mode strings -> codes, verdict colours, PAR
     roh.yaml                      # ROH grades/wording, pattern + class colours, KING degrees
     denovo.yaml                   # denovo step: flag wording/colours/tooltips, strict, origin, QC verdicts, literature references
+    freq.yaml                     # freq step: stratum names, platform skew thresholds, preset replacements, colours
     upd.yaml                      # upd step: confidence/origin/mode wording, member statuses (role), window colours
     sample_qc.yaml                # Sample QC flag wording (curator/reader), categories, plot lines; also genomeqc's flags
     genome_qc.yaml                # genomeqc step: metric names/formats, seq_class wording, mirrored thresholds
@@ -189,6 +191,7 @@ src/genetics_viz/
     diagnostic_files.py           # The diagnostic kinds (SNV/SV/STR/UPD) and their files
     diagnostic_labels.py          # Diagnostics panel wording: STR repeat counts, UPD origin
     denovo.py                     # denovo step: discovery, reading, evidence on Wombat rows, strict/flag filter, curation check, cohort summaries
+    freq.py                       # freq step: version (current), sites.parquet, AN arrays, Wombat columns, breakdown, platform skew
     denovo_plots.py               # ECharts builders for the cohort De novo tab
     upd.py                        # validations/upds.tsv (role-guarded), UPD key, evidence, candidates merged from every source
     aneuploidy.py                 # Whole-chromosome events (WisecondorX), karyotypes, validations/aneuploidies.tsv (role-guarded), candidates
@@ -462,6 +465,16 @@ Whole-chromosome gains and losses, and atypical sex chromosomes, validated and d
 - **The curation check** (`curation_check`): `hidden` = a non-strict candidate curated as de novo; `missing` = a `de novo` validation (present) of an assessed family with no candidate. It shows on the cohort tab, in its pill and in the family banner, for curators only.
 - **Badges**: the family SNVs/Indels badge counts strict (or not assessed) HIGH/MODERATE unvalidated candidates when the step ran (`denovo_to_review(…, cohort)`). The cohort De novo pills are QC high, QC low and curation issues (`denovo_cohort_status` off-thread, `denovo_cohort_pills`). The family header's "De novo QC" badge reads only the QC tables (`load_child_qc`).
 - Test data: `datagen.add_denovo_calls(data_dir)` gives 1001 (`rare_denovo`) the step's tables. SHANK3 is strict and paternal; PLAIN is flagged `TR_HOMOPOLYMER,PARENT_ALT_POSSIBLE` and validated de novo, so the banner and the check find it. The DEMO cohort tables are written one second later and give S3 the verdict `low`. Opt-in: it changes 1001's de novo table and badge.
+
+### Cohort Frequencies (ghfc-ngs `freq`)
+- **The ghfc-ngs `freq` step** (format 2, bourgeron-lab/ghfc-ngs#90; its `documentation/freq_step_plan.md`, sections 2, 6 and 10) keeps per cohort and `freq_label` versions under `cohorts/<C>/freq/<label>/v<N>/`: `sites.parquet` (every variant with an ALT in the cohort, sorted, row groups of 20,000; totals, founders `f_*`, `grpmax`, and per stratum `<s>_*`), `an/<chrom>.<set>.u16.zst` + `an/index.json` (AN per base in zstd frames of 1 Mb), `manifest.tsv`, `freq.json`. AC and AN are true counts: AN is the alleles called with confidence (gVCF masks), not the pedigree size.
+- **Read through `utils/freq.py`.** The label is the params' `freq_label`, else the newest-written one (`find_freq_labels`); the version is the one `<label>/current` names, else the highest `v<N>` with a `freq.json` (a tree of increment 1). Only `format: 2` is read (`supported`); another shows a note and no columns. Versions are immutable and a run keeps the previous one, so a version read at page build stays readable; the choice is cached on the stat of `current` and of the label directory.
+- **A variant with no sites row** (no counted genome carries it: private to an uncounted family, a genotype under GQ 20 / DP 10, an excluded member) gets AC 0 and its AN from the arrays at `POS`, the anchor base of an indel, as the step counts it. A set nobody is in has an empty frame list and a zero-byte file: zeros. chrY, chrM and other contigs: every value null. Frames are cached (`lru_cache`, 48 × 2 MB).
+- **Family SNVs/Indels tab**: `_prepare(…, freq_version=)` joins `FREQ_COLUMNS` (`freq_ac freq_an freq_af freq_n_families`, the founders' `freq_f_*`, `freq_grpmax[_af]`, `freq_f_grpmax[_af]`, `freq_plat_skew`), placed before the gene index's counts. A note above the table names the version, and says when the family is not in its `manifest.tsv`. With a version, the presets replace `cohort_freq` by `freq_f_af freq_n_families freq_grpmax_af` (`preset_replaces`, `presets_with_freq`, `_Tab.presets`); without one nothing changes.
+- **Variant dialog**: `render_variant_freq` draws the "Cohort frequency" card (`freq-card`) wherever the dialog opens with a cohort that has a version: the total and every stratum with genomes, all members and founders (`variant_breakdown`). `freq_*` fields stay out of "See more".
+- **Platform skew** (batch artefacts): a platform group's AF against the other labelled platforms pooled; flagged at AC ≥ 3, AF ≥ 10 × the others' and a one-sided Fisher p < 0.001 (`platform_skew`, `fisher_greater` in pure Python; `config/freq.yaml`). Computed by the reader, for all members (table column, dialog) and for founders (dialog).
+- **Not yet**: the cohort views (Search, cohort SNVs/Indels, `/variant`), a cohort-AF filter, numbers outside the family (AC less its share is easy, AN needs its members' masks), the standalone family page. The FREQ_WOMBAT tables in `<label>/wombat/` are not read: the app joins `sites.parquet` itself, always at `current`.
+- Test data: `tests/fixtures/freq/v2/` was built by ghfc-ngs's own `freq_tables` (`tests/fixtures/freq/build.py <ghfc-ngs>`, needs bcftools; CI never rebuilds it) from DEMO's families and four synthetic ones (FX01-FX04): 18 genomes, 7 families. `datagen.add_freq(data_dir)` copies it to `cohorts/DEMO/freq/freq_v1/v2` with `current`, a previous `v1` and an incomplete `v3`. chr2:2000 has no site (AN 34: S4's mask gap); chr7:32100000 is NovaSeq 6000 only (the skew); `anc_maghreb.founders` is empty.
 
 ### Family Report
 Curators send it to the referring clinician of each centre, who decides whether to recontact the family; it is not addressed to patients. "See report" and "PDF" sit at the right end of the title row of both family pages (`render_report_buttons`), for `can_write()` only, so it always uses the curator wording.

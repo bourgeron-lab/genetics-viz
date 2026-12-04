@@ -23,6 +23,7 @@ from genetics_viz.utils import (
     data,
     denovo,
     family_status,
+    freq,
     pedigree_consistency,
     gene_index,
     gene_scoring,
@@ -80,6 +81,7 @@ def _reset_globals() -> None:
     cohort_svs.clear_cache()
     upd_calls.clear_upd_cache()
     denovo.clear_denovo_cache()
+    freq.clear_freq_cache()
     change_monitor._change_callbacks.clear()
 
 

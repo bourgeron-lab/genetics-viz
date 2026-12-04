@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Cohort allele frequencies with true denominators, from the ghfc-ngs `freq` step** (format 2). AN is the number of alleles called with confidence at the position in the cohort's genomes, not the pedigree size, so a variant no counted genome carries still has a frequency of 0 out of a real AN.
+  - **The family SNVs/Indels tab** gets AC, AN, AF and carrier families, for all counted genomes and for founders, the ancestry group maximum (`grpmax`, as gnomAD's) and a platform skew column. The Standard View (and the other presets) show the founders' AF, the carrier families and the group maximum's AF instead of "carrier freq." when the cohort has frequencies; cohorts without them are unchanged. A line above the table names the version read, and says when the family is not counted in it.
+  - **The variant dialog's "Cohort frequency" card**: the total and each ancestry group (European, African, Admixed American, North African, other) and platform group (HiSeq X, NovaSeq 6000, NovaSeq X, other), for all members and founders. A platform group whose AF stands far above the other platforms' (AC ≥ 3, at least 10 times their AF, Fisher p < 0.001) is highlighted as a possible batch artefact.
+  - Always the version that `cohorts/<C>/freq/<label>/current` names (the label of the cohort's params, else the newest).
+- New dependency: `zstandard`, to read the AN arrays.
+
 ## [0.47.1] - 2026-12-03
 
 ### Changed

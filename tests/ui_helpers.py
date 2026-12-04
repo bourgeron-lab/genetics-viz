@@ -48,6 +48,7 @@ def capture_tables(monkeypatch) -> list:
                 "rows": rows,
                 "on_filter": kwargs.get("on_filter"),
                 "on_row_action": kwargs.get("on_row_action"),
+                "visible": kwargs.get("visible_columns"),
                 "table": self,
             }
         )

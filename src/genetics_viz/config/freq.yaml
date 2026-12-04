@@ -1,0 +1,38 @@
+# The ghfc-ngs freq step's cohort allele frequencies (utils/freq.py).
+#
+# The strata are constants of the accumulator format (freq_tables, format 2):
+# their names here only word them. A stratum missing from this list is shown
+# under its own name.
+
+strata:
+  anc_eur: "European"
+  anc_afr: "African"
+  anc_amr: "Admixed American"
+  anc_maghreb: "North African"
+  anc_other: "Other ancestry"
+  plat_hiseq_x: "HiSeq X"
+  plat_novaseq_6000: "NovaSeq 6000"
+  plat_novaseq_x: "NovaSeq X"
+  plat_other: "Other platform"
+
+# The batch-artefact check: a platform group's AF against the other labelled
+# platforms pooled. Flagged when the group's AC is at least min_ac, its AF at
+# least min_ratio times the others' (any AF above an AF of 0), and the
+# one-sided Fisher exact test (more ALT alleles in the group than the pooled
+# AF predicts) gives a p-value under max_p.
+platform_skew:
+  min_ac: 3
+  min_ratio: 10
+  max_p: 0.001
+
+# The family Wombat tab's presets, when the cohort has a version: each column
+# on the left is replaced by the columns on the right. The cohort's carrier
+# frequency over its pedigree has no true denominator; the founders' AF and
+# the carrier families are the ones to filter on in a family-based cohort.
+preset_replaces:
+  cohort_freq: [freq_f_af, freq_n_families, freq_grpmax_af]
+
+# Highlight colours of the variant dialog's breakdown
+colors:
+  skew_bg: "#fde68a"
+  skew_text: "#92400e"

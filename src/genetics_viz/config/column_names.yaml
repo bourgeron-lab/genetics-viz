@@ -365,6 +365,59 @@ svlen:
   name: "svlen"
   group: ""
   type: int
+# Family Wombat tables: the ghfc-ngs freq step's cohort frequencies (utils/freq.py)
+freq_ac:
+  name: "AC"
+  type: int
+  group: "Cohort freq."
+freq_an:
+  name: "AN"
+  type: int
+  group: "Cohort freq."
+freq_af:
+  name: "AF"
+  type: float
+  group: "Cohort freq."
+freq_n_families:
+  name: "families"
+  type: int
+  group: "Cohort freq."
+freq_grpmax:
+  name: "grpmax"
+  type: string
+  group: "Cohort freq."
+freq_grpmax_af:
+  name: "grpmax AF"
+  type: float
+  group: "Cohort freq."
+freq_plat_skew:
+  name: "platform skew"
+  type: string
+  group: "Cohort freq."
+freq_f_ac:
+  name: "AC"
+  type: int
+  group: "Cohort freq. founders"
+freq_f_an:
+  name: "AN"
+  type: int
+  group: "Cohort freq. founders"
+freq_f_af:
+  name: "AF"
+  type: float
+  group: "Cohort freq. founders"
+freq_f_n_families:
+  name: "families"
+  type: int
+  group: "Cohort freq. founders"
+freq_f_grpmax:
+  name: "grpmax"
+  type: string
+  group: "Cohort freq. founders"
+freq_f_grpmax_af:
+  name: "grpmax AF"
+  type: float
+  group: "Cohort freq. founders"
 # Family Wombat tables: from the gene index's variant counts (cohort tables)
 cohort_carriers:
   name: "carriers"
