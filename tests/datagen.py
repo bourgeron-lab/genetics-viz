@@ -37,6 +37,7 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -2581,3 +2582,38 @@ def build_ssc_arrays(root: Path) -> Path:
                 plain.unlink()
     write_tsv(folder / "0c_SSC_CNVs_byVariant.txt", SSC_CNV_COLUMNS, SSC_CNV_ROWS)
     return folder
+
+
+# ---------------------------------------------------------------------------
+# Cohort allele frequencies (ghfc-ngs freq step, format 2)
+# ---------------------------------------------------------------------------
+
+#: Built by ghfc-ngs's freq_tables (``fixtures/freq/build.py``): DEMO's
+#: families and four the accumulator alone holds, all synthetic.
+FREQ_FIXTURE = Path(__file__).parent / "fixtures" / "freq" / "v2"
+FREQ_LABEL = "freq_v1"
+
+
+def add_freq(data: Path, cohort: str = "DEMO", current: Optional[str] = "v2") -> Path:
+    """The freq step's accumulators of ``cohort``, under ``FREQ_LABEL``.
+
+    ``v2`` is the fixture; ``v1``, the previous version a run keeps, is a copy
+    with ``version: 1`` and no sites at all; ``v3`` is incomplete (no
+    ``freq.json``), as a killed run leaves it. ``current`` names ``v2`` (or
+    ``current=None``: no pointer, an increment-1 tree). Returns the label
+    directory.
+    """
+    label_dir = data / "cohorts" / cohort / "freq" / FREQ_LABEL
+    shutil.copytree(FREQ_FIXTURE, label_dir / "v2")
+    v1 = label_dir / "v1"
+    shutil.copytree(FREQ_FIXTURE, v1)
+    info = json.loads((v1 / "freq.json").read_text())
+    (v1 / "freq.json").write_text(json.dumps({**info, "version": 1, "families": 1}))
+    import polars as pl
+
+    sites = pl.read_parquet(v1 / "sites.parquet")
+    sites.head(0).write_parquet(v1 / "sites.parquet")
+    (label_dir / "v3").mkdir()
+    if current is not None:
+        (label_dir / "current").write_text(current + "\n")
+    return label_dir

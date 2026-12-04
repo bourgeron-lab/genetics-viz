@@ -28,6 +28,7 @@ from genetics_viz.components.column_selector import build_column_selector
 from genetics_viz.components.diagnostic_dialog import show_diagnostic_dialog
 from genetics_viz.components.download_button import Download, download_button
 from genetics_viz.components.filters import notify_unknown_terms
+from genetics_viz.components.freq_card import render_freq_note
 from genetics_viz.components.page_link import PageLink, decode_sorting, encode_sorting
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.components.variant_dialog import show_variant_dialog
@@ -63,7 +64,7 @@ from genetics_viz.pages.cohort.components.wombat_denovo import (
     render_curation_banner,
     render_denovo_filter,
 )
-from genetics_viz.utils import denovo
+from genetics_viz.utils import denovo, freq
 from genetics_viz.utils.denovo import DenovoData, DenovoFilter
 from genetics_viz.utils import gene_index
 from genetics_viz.utils.auth import can_write
@@ -242,12 +243,15 @@ def _prepare(
     gene_scorer: Any = None,
     load_counts: bool = False,
     evidence: Optional[DenovoData] = None,
+    freq_version: Optional[freq.FreqVersion] = None,
 ) -> _Prepared:
     """One row per variant and sample (other columns joined), badged.
 
     The cohort and all-cohort counts come from the gene index in memory;
     ``load_counts`` (off the event loop only) reads it from disk if need be.
     ``evidence``: the denovo step's tables, joined on variant and child.
+    ``freq_version``: the cohort's frequencies (the freq step), joined on the
+    variant: from its sites, or AC 0 and AN from its arrays.
     """
     df = aggregate_by_variant(df)
     rows, unknown_consequences, unknown_clinvar = build_rows(
@@ -266,6 +270,22 @@ def _prepare(
         scope.cohort in gene_index.indexed_cohorts(here),
     )
     columns = list(df.columns)
+    if freq_version is not None and freq_version.supported:
+        try:
+            values = freq.lookup_variants(
+                freq_version, (r.get("Variant") or "" for r in rows)
+            )
+        except Exception:
+            logger.warning(
+                "Cannot read the cohort frequencies %s",
+                freq_version.path,
+                exc_info=True,
+            )
+        else:
+            empty = dict.fromkeys(freq.FREQ_COLUMNS)
+            for row in rows:
+                row.update(values.get(row.get("Variant") or "", empty))
+            columns += freq.FREQ_COLUMNS
     not_assessed = 0
     if evidence is not None:
         not_assessed = denovo.add_evidence(rows, evidence)
@@ -298,6 +318,8 @@ class _ConfigView:
     family: Optional[Family] = None
     #: The De novo sub-tab's flag filter, with the denovo step's tables.
     denovo: Optional[DenovoFilter] = None
+    #: The view presets offered (``_Tab.presets``).
+    presets: List[Dict[str, Any]] = field(default_factory=lambda: VIEW_PRESETS)
 
     def row_for(self, sent: Dict[str, Any]) -> Dict[str, Any]:
         """The Python row of a row sent back by the table, else the one sent."""
@@ -447,6 +469,14 @@ def render_wombat_tab(
     source = denovo.denovo_source(wombat_files, evidence)
     if source is None:
         evidence = None
+    # The cohort's frequencies: the version its freq label's ``current`` names
+    try:
+        freq_version = freq.cohort_freq_version(cohort)
+    except Exception:
+        logger.warning(
+            "Cannot read the freq versions of %s", cohort_name, exc_info=True
+        )
+        freq_version = None
     # Sub-tab key -> Wombat file: De novo first, then every other config.
     entries: Dict[str, Dict[str, Any]] = {}
     if source is not None:
@@ -536,6 +566,7 @@ def render_wombat_tab(
         denovo_qc=denovo_qc,
         on_review_changed=on_review_changed,
         evidence=evidence,
+        freq_version=freq_version,
     )
 
     # Each sub-tab is built the first time it is shown, as the family page's
@@ -602,6 +633,16 @@ class _Tab:
     on_review_changed: Optional[Callable[[], None]] = None
     #: The denovo step's tables, for the De novo sub-tab.
     evidence: Optional[DenovoData] = None
+    #: The cohort's frequencies (the freq step), when it has a version.
+    freq_version: Optional[freq.FreqVersion] = None
+
+    @property
+    def presets(self) -> List[Dict[str, Any]]:
+        """The view presets: with the cohort's frequencies in place of the
+        carrier frequency, when it has a version this app reads."""
+        if self.freq_version is not None and self.freq_version.supported:
+            return freq.presets_with_freq(VIEW_PRESETS)
+        return VIEW_PRESETS
 
     def evidence_for(self, key: str) -> Optional[DenovoData]:
         return self.evidence if key == DENOVO_TAB else None
@@ -627,6 +668,7 @@ def _render_config_panel(
     if _DENOVO_CONFIG.search(wf["wombat_config"]) and tab.denovo_qc is not None:
         _render_denovo_qc_warning(tab.denovo_qc, tab.on_open_qc)
     _config_card(wf)
+    render_freq_note(tab.freq_version, tab.family_id)
     _render_denovo_header(tab, key)
     try:
         prepared = _prepare(
@@ -636,6 +678,7 @@ def _render_config_panel(
             tab.family,
             _count_scope(tab.store, tab.cohort_name),
             evidence=tab.evidence_for(key),
+            freq_version=tab.freq_version,
         )
     except pl.exceptions.NoDataError:
         ui.label("No data available").classes("text-gray-500 italic mt-4")
@@ -655,6 +698,7 @@ def _render_held_panel(tab: _Tab, wf: Dict[str, Any], n_rows: int, key: str) -> 
     assert tab.denovo_qc is not None
     _render_denovo_qc_warning(tab.denovo_qc, tab.on_open_qc)
     _config_card(wf)
+    render_freq_note(tab.freq_version, tab.family_id)
     _render_denovo_header(tab, key)
     slot = ui.column().classes("w-full")
     with slot:
@@ -700,6 +744,7 @@ def _render_held_panel(tab: _Tab, wf: Dict[str, Any], n_rows: int, key: str) -> 
                     scorer,
                     True,
                     tab.evidence_for(key),
+                    tab.freq_version,
                 )
                 if df is not None
                 else None
@@ -735,10 +780,10 @@ def _render_prepared(
     all_columns = wombat_columns(prepared.df_columns)
     # Auto-select preset based on keywords, its columns that the data has
     initial_preset = (
-        next((p for p in VIEW_PRESETS if p["name"] == _DENOVO_PRESET), None)
+        next((p for p in tab.presets if p["name"] == _DENOVO_PRESET), None)
         if with_denovo
         else None
-    ) or select_preset_for_config(config_name, VIEW_PRESETS)
+    ) or select_preset_for_config(config_name, tab.presets)
     filters, table_state, denovo_filter = wombat_link.initial_state(
         key, exclusions=not with_denovo, with_denovo=with_denovo
     )
@@ -754,6 +799,7 @@ def _render_prepared(
         table_state=table_state,
         family=tab.family,
         denovo=denovo_filter,
+        presets=tab.presets,
     )
     wombat_link.register(key, view)
 
@@ -896,7 +942,7 @@ def _render_table(
 
         # Preset selector dropdown
         preset_select = ui.select(
-            options={p["name"]: p["name"] for p in VIEW_PRESETS},
+            options={p["name"]: p["name"] for p in view.presets},
             value=view.selected_preset["name"],
             label="Preset",
         ).classes("w-48")
@@ -908,7 +954,7 @@ def _render_table(
             all_columns=view.all_columns,
             selected_cols=view.selected_cols,
             on_visibility_change=_apply_col_visibility,
-            presets=VIEW_PRESETS,
+            presets=view.presets,
         )
         ui.button(
             "Columns",
@@ -1008,7 +1054,7 @@ def _render_table(
     def on_preset_change(e):
         """Handle preset selection change."""
         preset_name = e.value
-        preset = next((p for p in VIEW_PRESETS if p["name"] == preset_name), None)
+        preset = next((p for p in view.presets if p["name"] == preset_name), None)
         if not preset:
             return
         # Filter columns to only those available in the data
