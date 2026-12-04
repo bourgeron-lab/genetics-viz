@@ -9,7 +9,7 @@ Aggregated rows (``wombat.aggregate_by_variant``) join a column's values with
 split on both.
 """
 
-from typing import Any, Collection, Dict, Iterable, List, Set
+from typing import Any, Collection, Dict, Iterable, List, Optional, Set
 
 from genetics_viz.utils.clinvar import (
     CLINVAR_COLORS,
@@ -110,6 +110,41 @@ def gnomad_filtered(row: Dict[str, Any]) -> bool:
 def in_gnomad_wgs(row: Dict[str, Any]) -> bool:
     """The site has a gnomAD genomes filtering allele frequency."""
     return bool(row.get("fafmax_faf95_max_genomes"))
+
+
+def freq_passes(
+    row: Dict[str, Any],
+    max_af: Optional[float] = None,
+    max_families: Optional[int] = None,
+) -> bool:
+    """The row's cohort frequencies (the freq step) are within the maxima.
+
+    ``max_af`` bounds the founders' AF (``freq_f_af``), ``max_families`` the
+    carrier families (``freq_n_families``); ``None`` sets no bound. A row
+    without the value passes: the cohort has no version, or the version does
+    not count the chromosome (chrY, chrM).
+    """
+    for column, bound in (("freq_f_af", max_af), ("freq_n_families", max_families)):
+        if bound is None:
+            continue
+        value = row.get(column)
+        if value is not None and value > bound:
+            return False
+    return True
+
+
+def freq_bound(value: Any, integer: bool = False) -> Any:
+    """A frequency maximum from a link or a form: a number of at least 0 (an
+    ``int`` when ``integer``, for the carrier families), else ``None``."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number < 0:
+        return None
+    return int(number) if integer else number
 
 
 def likely_mnv(row: Dict[str, Any]) -> bool:

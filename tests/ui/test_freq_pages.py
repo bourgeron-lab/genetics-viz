@@ -50,6 +50,40 @@ async def test_family_tab_shows_the_cohort_frequencies(user, data_dir, monkeypat
     assert "cohort_freq" not in table["visible"]
 
 
+async def test_family_tab_filters_on_the_cohort_frequencies(
+    user, data_dir, monkeypatch
+):
+    datagen.add_freq(data_dir)
+    await login(user, "reader")
+    tables = capture_tables(monkeypatch)
+    await user.open(DEFAULT)
+    await user.should_see(marker="freq-note", retries=30)
+    unfiltered = set(_by_variant(await _table(tables)))
+    assert {"chr7:32100000:A:G", "chr2:2000:G:T"} <= unfiltered
+    tables.clear()
+    # Founders' AF 4/24 for the skewed site: above 0.1; the private one is 0
+    await user.open(DEFAULT + "&wfaf=0.1")
+    await user.should_see(marker="wombat-max-faf", retries=30)
+    rows = _by_variant(await _table(tables))
+    assert "chr7:32100000:A:G" not in rows and "chr2:2000:G:T" in rows
+    assert all(r["freq_f_af"] is None or r["freq_f_af"] <= 0.1 for r in rows.values())
+    tables.clear()
+    # Private to the family: the skewed site has two carrier families
+    await user.open(DEFAULT + "&wfam=1")
+    rows = _by_variant(await _table(tables))
+    assert "chr7:32100000:A:G" not in rows and "chr2:2000:G:T" in rows
+
+
+async def test_without_the_step_the_bounds_are_not_offered(user, data_dir, monkeypatch):
+    await login(user, "reader")
+    tables = capture_tables(monkeypatch)
+    await user.open(DEFAULT + "&wfam=0")
+    await user.should_see("Wombat Configuration: default", retries=30)
+    table = await _table(tables)
+    assert table["rows"]  # no freq_* columns: the bound keeps every row
+    await user.should_not_see(marker="wombat-max-families")
+
+
 async def test_without_the_step_nothing_changes(user, data_dir, monkeypatch):
     await login(user, "reader")
     tables = capture_tables(monkeypatch)
@@ -161,6 +195,22 @@ async def test_search_rows_get_the_cohort_frequencies(user, data_dir, monkeypatc
     await user.should_not_see(marker="freq-family-not-counted")
 
 
+async def test_search_filters_on_the_cohort_frequencies(user, data_dir, monkeypatch):
+    from urllib.parse import quote
+
+    datagen.add_freq(data_dir)
+    await login(user, "reader")
+    tables = capture_tables(monkeypatch)
+    q = json.dumps(
+        {"c": [{"t": "w", "src": "default", "l": "chr7:31000000-33000000", "faf": 0.1}]}
+    )
+    await user.open(f"/search/DEMO?q={quote(q)}")
+    await user.should_see(marker="search-max-faf", retries=30)
+    rows = _by_variant(await _table(tables))
+    # Founders' AF 2/24 kept, 4/24 (the skewed site) left out
+    assert set(rows) == {"chr7:32000000:C:T"}
+
+
 async def test_search_without_the_step(user, data_dir, monkeypatch):
     await login(user, "reader")
     tables = capture_tables(monkeypatch)
@@ -168,6 +218,7 @@ async def test_search_without_the_step(user, data_dir, monkeypatch):
     table = await _table(tables)
     assert not [c for c in table["columns"] if c.startswith("freq_")]
     await user.should_not_see(marker="freq-note")
+    await user.should_not_see(marker="search-max-faf")
 
 
 async def test_cohort_snvs_tab_gets_the_cohort_frequencies(user, data_dir, monkeypatch):

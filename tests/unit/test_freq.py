@@ -376,3 +376,47 @@ def test_freq_rows_per_cohort(tmp_path: Path, cohort_dir: Path) -> None:
         ("DEMO", 0, 34)
     ]
     assert freq_rows(dirs, {str(tmp_path): store}, "chrY", 5, "A", "C") == []
+
+
+# ---------------------------------------------------------------------------
+# The cohort-frequency filter (utils/variant_rows.py, utils/search_rows.py)
+# ---------------------------------------------------------------------------
+
+
+def test_freq_passes_bounds_and_missing_values():
+    from genetics_viz.utils.variant_rows import freq_passes
+
+    row = {"freq_f_af": 0.02, "freq_n_families": 3}
+    assert freq_passes(row)
+    assert freq_passes(row, max_af=0.02, max_families=3)
+    assert not freq_passes(row, max_af=0.01)
+    assert not freq_passes(row, max_families=2)
+    # No version, or a chromosome it does not count: kept
+    assert freq_passes({}, max_af=0.0, max_families=0)
+    assert freq_passes({"freq_f_af": None, "freq_n_families": None}, 0.0, 0)
+
+
+def test_freq_bound_reads_numbers_of_at_least_zero():
+    from genetics_viz.utils.variant_rows import freq_bound
+
+    assert freq_bound("0.01") == 0.01
+    assert freq_bound(0) == 0.0
+    assert freq_bound(2.9, integer=True) == 2
+    for junk in (None, "", "x", -1, float("nan"), True):
+        assert freq_bound(junk) is None
+
+
+def test_search_components_apply_their_own_bounds():
+    from genetics_viz.utils import search_rows as sr
+
+    loose = sr.new_wombat_component("w/a")
+    strict = sr.new_wombat_component("w/a")
+    strict["max_families"]["value"] = 1
+    common = {"Validation": None, "freq_f_af": 0.1, "freq_n_families": 2}
+    assert not sr.uses_freq_bounds([loose])
+    assert sr.uses_freq_bounds([loose, strict])
+    assert not sr.wombat_row_passes(common, [strict])
+    # A row passes if ANY component keeps it
+    assert sr.wombat_row_passes(common, [strict, loose])
+    # Before the join (no freq_* yet) the bounds keep every row
+    assert sr.wombat_row_passes({"Validation": None}, [strict])

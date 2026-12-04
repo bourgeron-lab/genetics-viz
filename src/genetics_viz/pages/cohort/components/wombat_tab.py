@@ -626,10 +626,15 @@ class _Tab:
     freq_version: Optional[freq.FreqVersion] = None
 
     @property
+    def with_freq(self) -> bool:
+        """The cohort has a frequency version this app reads."""
+        return self.freq_version is not None and self.freq_version.supported
+
+    @property
     def presets(self) -> List[Dict[str, Any]]:
         """The view presets: with the cohort's frequencies in place of the
         carrier frequency, when it has a version this app reads."""
-        if self.freq_version is not None and self.freq_version.supported:
+        if self.with_freq:
             return freq.presets_with_freq(VIEW_PRESETS)
         return VIEW_PRESETS
 
@@ -828,13 +833,18 @@ def _render_prepared(
                 view.filters.exclude_mnv,
             ):
                 state["value"] = False
+            view.filters.max_f_af["value"] = None
+            view.filters.max_families["value"] = None
             filters_panel.refresh()
             filters_changed()
 
         @ui.refreshable
         def filters_panel() -> None:
             render_filter_panel(
-                view.filters, tab.available_genesets, on_change=filters_changed
+                view.filters,
+                tab.available_genesets,
+                on_change=filters_changed,
+                with_freq=tab.with_freq,
             )
 
         filters_panel()

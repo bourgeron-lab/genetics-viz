@@ -54,6 +54,8 @@ from genetics_viz.utils.search_rows import (
     moi_pedigree,
     pedigree_data_from_cohort,
     result_columns,
+    uses_freq_bounds,
+    wombat_row_passes,
 )
 from genetics_viz.utils.view_presets import VIEW_PRESETS
 from genetics_viz.utils.wisecondorx import parse_wisecondorx_bed
@@ -102,9 +104,11 @@ def search_cohort_page(cohort_name: str, request: Request) -> None:
                 return
 
             # Load pedigree data from the already-parsed Cohort object
-            pedigree_data = pedigree_data_from_cohort(store.get_cohort(cohort_name))
+            cohort = store.get_cohort(cohort_name)
+            pedigree_data = pedigree_data_from_cohort(cohort)
 
             form = SearchForm(
+                with_freq=_has_freq(cohort, cohort_name),
                 wombat_sources=[
                     sf for sf in source_files if sf["source_type"] == "wombat"
                 ],
@@ -166,6 +170,18 @@ def search_cohort_page(cohort_name: str, request: Request) -> None:
     except Exception as e:
         with ui.column().classes("w-full px-6 py-6"):
             _show_error(e)
+
+
+def _has_freq(cohort: Any, cohort_name: str) -> bool:
+    """The cohort has a frequency version this app reads (the freq step)."""
+    try:
+        version = freq.cohort_freq_version(cohort)
+    except Exception:
+        logger.warning(
+            "Cannot read the cohort frequencies of %s", cohort_name, exc_info=True
+        )
+        return False
+    return version is not None and version.supported
 
 
 def _join_freq(cohort: Any, rows: List[Dict[str, Any]]) -> Any:
@@ -353,6 +369,22 @@ async def _run_search(
                     exc_info=True,
                 )
         with_freq = freq_version is not None and freq_version.supported
+        wombat_comps = [c for c in components if c["type"] == "wombat"]
+        if with_freq and uses_freq_bounds(wombat_comps):
+            # The frequency maxima, now that the rows have the columns
+            all_rows = [
+                r
+                for r in all_rows
+                if r.get("_source_type") != "wombat"
+                or wombat_row_passes(r, wombat_comps)
+            ]
+            if not all_rows:
+                _show_message(
+                    results_container,
+                    "No results found within the cohort-frequency maxima",
+                    "text-gray-500 text-lg italic",
+                )
+                return
         presets = freq.presets_with_freq(VIEW_PRESETS) if with_freq else VIEW_PRESETS
 
         await step(85, "Rendering table...")

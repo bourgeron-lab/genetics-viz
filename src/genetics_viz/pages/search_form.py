@@ -23,6 +23,7 @@ from genetics_viz.utils.search_rows import (
     source_key,
 )
 from genetics_viz.utils.validation_status import FILTER_STATUSES
+from genetics_viz.utils.variant_rows import freq_bound
 
 _LOCUS_PLACEHOLDER = "chr1:10000-10100, SHANK3, ENSG..."
 
@@ -42,6 +43,8 @@ class SearchForm:
     locus_inputs: List[Any] = field(default_factory=list)
     #: Set once the page defines its search: Enter in a locus box runs it.
     on_search: Optional[Callable[..., Any]] = None
+    #: The cohort has frequencies (the freq step): offer their maxima.
+    with_freq: bool = False
 
     def new_wombat(self) -> Dict[str, Any]:
         default = source_key(self.wombat_sources[0]) if self.wombat_sources else ""
@@ -184,6 +187,22 @@ def _box_checkbox(label: str, box: Dict[str, Any]) -> None:
     ).props("dense").classes("text-xs")
 
 
+def _bound_input(label: str, box: Dict[str, Any], integer: bool) -> None:
+    """A small number input writing a cohort-frequency maximum into ``box``."""
+    ui.number(
+        label,
+        value=box["value"],
+        min=0,
+        max=None if integer else 1,
+        step=1 if integer else 0.001,
+        on_change=lambda e, b=box: b.update(
+            {"value": freq_bound(e.value, integer=integer)}
+        ),
+    ).props("outlined dense clearable").classes("w-40 text-xs").mark(
+        "search-max-families" if integer else "search-max-faf"
+    )
+
+
 def _validation_menu(comp: Dict[str, Any]) -> None:
     create_validation_filter_menu(
         all_statuses=list(FILTER_STATUSES),
@@ -226,6 +245,9 @@ def _render_wombat_card(
             _box_checkbox("Exclude LCR", comp["exclude_lcr"])
             _box_checkbox("Exclude gnomAD filtered", comp["exclude_gnomad"])
             _box_checkbox("Exclude gnomAD WGS", comp["exclude_gnomad_wgs"])
+            if form.with_freq:
+                _bound_input("Max founders' AF", comp["max_f_af"], integer=False)
+                _bound_input("Max carrier families", comp["max_families"], integer=True)
 
 
 def _render_wcx_card(

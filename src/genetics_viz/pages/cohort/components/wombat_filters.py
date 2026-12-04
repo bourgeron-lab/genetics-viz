@@ -7,7 +7,7 @@ those of ``utils/variant_rows.py``, as on the Search page.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from nicegui import ui
 
@@ -25,6 +25,8 @@ from genetics_viz.utils.genesets import cell_matches, selected_symbols
 from genetics_viz.utils.validation_status import FILTER_STATUSES, filter_by_status
 from genetics_viz.utils.variant_rows import (
     consequences_selected,
+    freq_bound,
+    freq_passes,
     gnomad_filtered,
     in_lcr,
     likely_mnv,
@@ -42,7 +44,9 @@ class WombatFilters:
 
     The exclusions are on by default (``exclusions``), off on the De novo
     sub-tab with the denovo step's tables, whose masks replace them; every
-    consequence and validation status is selected, and no geneset.
+    consequence and validation status is selected, and no geneset. The
+    cohort-frequency maxima (founders' AF, carrier families) are unset: they
+    apply to the ``freq_*`` columns of the ghfc-ngs freq step.
     """
 
     exclusions: bool = True
@@ -57,6 +61,12 @@ class WombatFilters:
     validations: Dict[str, List[str]] = field(
         default_factory=lambda: {"value": list(FILTER_STATUSES)}
     )
+    max_f_af: Dict[str, Optional[float]] = field(
+        default_factory=lambda: {"value": None}
+    )
+    max_families: Dict[str, Optional[int]] = field(
+        default_factory=lambda: {"value": None}
+    )
 
     def __post_init__(self) -> None:
         for state in (self.exclude_lcr, self.exclude_gnomad, self.exclude_mnv):
@@ -64,7 +74,7 @@ class WombatFilters:
 
 
 #: Link keys of the shown config's filters, prefixed ``w`` (Wombat tab).
-LINK_KEYS = ("wlcr", "wgnomad", "wmnv", "wgs", "wimp", "wval")
+LINK_KEYS = ("wlcr", "wgnomad", "wmnv", "wgs", "wimp", "wval", "wfaf", "wfam")
 
 
 def filters_from_link(link: PageLink, exclusions: bool = True) -> WombatFilters:
@@ -79,6 +89,8 @@ def filters_from_link(link: PageLink, exclusions: bool = True) -> WombatFilters:
         filters.impacts["value"] = decode_consequences(impacts)
     if (statuses := link.get_list("wval")) is not None:
         filters.validations["value"] = [s for s in statuses if s in FILTER_STATUSES]
+    filters.max_f_af["value"] = freq_bound(link.get("wfaf"))
+    filters.max_families["value"] = freq_bound(link.get("wfam"), integer=True)
     return filters
 
 
@@ -95,6 +107,8 @@ def filters_to_link(filters: WombatFilters, link: PageLink) -> None:
         None if set(impacts) == set(VEP_CONSEQUENCES) else encode_consequences(impacts),
     )
     link.set("wval", filters.validations["value"], default=FILTER_STATUSES)
+    link.set("wfaf", filters.max_f_af["value"])
+    link.set("wfam", filters.max_families["value"])
 
 
 def apply_filters(
@@ -111,6 +125,9 @@ def apply_filters(
         wanted = selected_symbols(available_genesets, filters.genesets["value"])
         rows = [r for r in rows if cell_matches(r.get("VEP_SYMBOL"), wanted)]
     rows = [r for r in rows if consequences_selected(r, filters.impacts["value"])]
+    max_af, max_families = filters.max_f_af["value"], filters.max_families["value"]
+    if max_af is not None or max_families is not None:
+        rows = [r for r in rows if freq_passes(r, max_af, max_families)]
     return filter_by_status(rows, filters.validations["value"])
 
 
@@ -118,8 +135,13 @@ def render_filter_panel(
     filters: WombatFilters,
     available_genesets: List[Any],
     on_change: Callable[[], Any],
+    with_freq: bool = False,
 ) -> None:
-    """The collapsible Filters card: exclusion checkboxes, then the menus."""
+    """The collapsible Filters card: exclusion checkboxes, then the menus.
+
+    ``with_freq``: the rows have the cohort frequencies, whose maxima are
+    offered after the menus.
+    """
 
     def checkbox(label: str, state: Dict[str, bool]) -> None:
         def changed(e) -> None:
@@ -156,3 +178,32 @@ def render_filter_panel(
                         label="Validation",
                         button_classes="",
                     )
+                if with_freq:
+                    render_freq_bounds(filters, on_change)
+
+
+def render_freq_bounds(filters: WombatFilters, on_change: Callable[[], Any]) -> None:
+    """The cohort-frequency maxima: founders' AF and carrier families."""
+
+    def setter(state: Dict[str, Any], integer: bool) -> Callable[[Any], None]:
+        def changed(e) -> None:
+            state["value"] = freq_bound(e.value, integer=integer)
+            on_change()
+
+        return changed
+
+    with ui.row().classes("gap-2 items-center"):
+        ui.number(
+            "Max founders' AF", value=filters.max_f_af["value"], min=0, max=1,
+            step=0.001, on_change=setter(filters.max_f_af, False),
+        ).props("dense outlined clearable debounce=600").classes("w-40").tooltip(
+            "Cohort AF among the founders (the freq step). Variants the"
+            " version does not count (chrY, chrM) are kept."
+        ).mark("wombat-max-faf")  # fmt: skip
+        ui.number(
+            "Max carrier families", value=filters.max_families["value"], min=0,
+            step=1, precision=0, on_change=setter(filters.max_families, True),
+        ).props("dense outlined clearable debounce=600").classes("w-40").tooltip(
+            "Families of the cohort with a carrier, this one included: 1 keeps"
+            " the variants private to the family."
+        ).mark("wombat-max-families")  # fmt: skip
