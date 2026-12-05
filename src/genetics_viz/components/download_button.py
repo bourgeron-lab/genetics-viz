@@ -1,7 +1,8 @@
 """The Download button of the cohort and family tabs.
 
 One export gives a plain button; several give a menu with one entry per file
-(a TSV, or an HTML document) plus, optionally, "All tables (.zip)". Each
+(a TSV, an HTML document, or a ready file such as a zip) plus, optionally,
+"All tables (.zip)", which leaves out the entries marked ``in_zip=False``. Each
 export is built when it is clicked, from the tab's state at that moment, off
 the event loop: a builder must not touch ``app.storage`` (resolve the user's role before, at render).
 
@@ -14,7 +15,7 @@ A student gets no button at all, and the senders check again.
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Union
 
 from nicegui import ui
 
@@ -35,18 +36,23 @@ class Download:
     label: str
     filename: Callable[[], str]
     #: The TSV text; ``None``, ``""`` or a header alone when there is nothing
-    #: to export.
-    build: Callable[[], Optional[str]]
-    #: Another text format (an HTML document): its builder returns ``""`` when
-    #: there is nothing to export.
+    #: to export. Bytes are a ready file, sent as they are (``b""``: nothing).
+    build: Callable[[], Union[str, bytes, None]]
+    #: Another format (an HTML document, a zip): its builder returns ``""``
+    #: (or ``b""``) when there is nothing to export.
     media_type: str = _TSV
+    #: Part of "All tables (.zip)". A ready file that is not one of the tab's
+    #: tables (the QC bundle) is offered after it, apart.
+    in_zip: bool = True
 
 
-def _has_rows(text: Optional[str]) -> bool:
+def _has_rows(text: Union[str, bytes, None]) -> bool:
+    if isinstance(text, bytes):
+        return bool(text)
     return bool(text) and text.count("\n") > 1
 
 
-async def _build(download: Download) -> Optional[str]:
+async def _build(download: Download) -> Union[str, bytes, None]:
     try:
         return await asyncio.to_thread(download.build)
     except Exception:
@@ -65,13 +71,13 @@ def _refused() -> bool:
 async def _send(download: Download) -> None:
     if _refused():
         return
-    text = await _build(download)
-    if not _has_rows(text):
+    content = await _build(download)
+    if not _has_rows(content):
         ui.notify("Nothing to download", type="info")
         return
-    ui.download(
-        text.encode("utf-8"), download.filename(), media_type=download.media_type
-    )
+    if isinstance(content, str):
+        content = content.encode("utf-8")
+    ui.download(content, download.filename(), media_type=download.media_type)
 
 
 async def _send_zip(downloads: List[Download], filename: Callable[[], str]) -> None:
@@ -79,8 +85,10 @@ async def _send_zip(downloads: List[Download], filename: Callable[[], str]) -> N
         return
     files: Dict[str, str] = {}
     for download in downloads:
+        if not download.in_zip:
+            continue
         text = await _build(download)
-        if _has_rows(text):
+        if isinstance(text, str) and _has_rows(text):
             files[download.filename()] = text
     if not files:
         ui.notify("Nothing to download", type="info")
@@ -119,13 +127,21 @@ def download_button(
     with ui.button("Download", icon="download").props(props).mark(mark) as button:
         with ui.menu():
             for download in downloads:
-                ui.menu_item(download.label, on_click=entry(download)).mark(
-                    f"{mark}-{download.key}"
-                )
+                if download.in_zip:
+                    ui.menu_item(download.label, on_click=entry(download)).mark(
+                        f"{mark}-{download.key}"
+                    )
             if zip_filename is not None:
                 ui.separator()
                 ui.menu_item(
                     "All tables (.zip)",
                     on_click=lambda: _send_zip(downloads, zip_filename),
                 ).mark(f"{mark}-zip")
+            apart = [d for d in downloads if not d.in_zip]
+            if apart:
+                ui.separator()
+            for download in apart:
+                ui.menu_item(download.label, on_click=entry(download)).mark(
+                    f"{mark}-{download.key}"
+                )
     return button

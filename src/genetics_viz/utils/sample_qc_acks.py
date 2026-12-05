@@ -147,12 +147,17 @@ def withdraw_flag_ack(
 # ---------------------------------------------------------------------------
 
 
-def read_acks(data_dir: Path) -> Dict[AckKey, Ack]:
-    """Every standing acknowledgement: the last row of each key, unless withdrawn."""
+def ack_decisions(data_dir: Path) -> Dict[AckKey, Dict[str, str]]:
+    """The last row of each key, ``withdrawn`` included, as read (file order).
+
+    A row of an unknown status is skipped, so the decision of a key is the
+    one :func:`read_acks` stands on. The QC bundle exports these rows (a
+    withdrawal included, so the register sees it); never their ``Note``.
+    """
     path = ack_file(data_dir)
     if not path.exists():
         return {}
-    out: Dict[AckKey, Ack] = {}
+    out: Dict[AckKey, Dict[str, str]] = {}
     with open(path, "r", newline="") as f:
         # QUOTE_NONE: a note starting with a quote is text, not a quoted field.
         for row in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
@@ -164,17 +169,25 @@ def read_acks(data_dir: Path) -> Dict[AckKey, Ack]:
             )
             if not key[0] or not key[2]:
                 continue
-            status = row.get("Status") or ""
-            if status == WITHDRAWN:
-                out.pop(key, None)
-            elif status in STATUSES:
-                out[key] = Ack(
-                    status=status,
-                    note=row.get("Note") or "",
-                    user=row.get("User") or "",
-                    timestamp=row.get("Timestamp") or "",
-                )
+            if (row.get("Status") or "") not in (*STATUSES, WITHDRAWN):
+                continue
+            out.pop(key, None)  # keep the file order of the last rows
+            out[key] = {k: v or "" for k, v in row.items() if k is not None}
     return out
+
+
+def read_acks(data_dir: Path) -> Dict[AckKey, Ack]:
+    """Every standing acknowledgement: the last row of each key, unless withdrawn."""
+    return {
+        key: Ack(
+            status=row["Status"],
+            note=row.get("Note") or "",
+            user=row.get("User") or "",
+            timestamp=row.get("Timestamp") or "",
+        )
+        for key, row in ack_decisions(data_dir).items()
+        if row["Status"] in STATUSES
+    }
 
 
 #: UPD validation -> acknowledgement status; ``uncertain`` leaves the flag counting.

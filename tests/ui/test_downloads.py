@@ -4,9 +4,10 @@ import asyncio
 import csv
 import io
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
+import datagen
 from nicegui import ui
 from nicegui.testing import User
 from ui_helpers import capture_tables, login, open_tab
@@ -207,3 +208,41 @@ async def test_readers_get_the_pedigree_not_its_history(user):
     open_tab(user, "cohort-tabs", "Sample QC")
     await user.should_see(marker="download-sampleqc-pedigree", retries=30)
     await user.should_not_see(marker="download-sampleqc-pedigree-history")
+
+
+async def test_curators_get_the_qc_bundle_apart_from_the_tables(
+    user, data_dir, monkeypatch
+):
+    datagen.add_genomeqc_tables(data_dir)
+    names_sent = []
+    original = ui.download
+
+    def spy(src, filename=None, media_type=""):
+        names_sent.append(filename)
+        return original(src, filename, media_type=media_type)
+
+    # The test client's response carries no file name.
+    monkeypatch.setattr(ui, "download", spy)
+    await _open_cohort(user, "curator")
+    open_tab(user, "cohort-tabs", "Sample QC")
+    await user.should_see("5 of 6 shown individuals checked", retries=30)
+    user.find(marker="download-sampleqc-qc-bundle").click()
+    response = await user.download.next(timeout=5)
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    assert archive.namelist()[0] == "manifest.tsv"
+    assert {"sampleqc/flags.tsv", "genomeqc/flags.tsv", "acks.tsv"} <= set(
+        archive.namelist()
+    )
+    assert names_sent == [f"DEMO.qc-bundle.{date.today().isoformat()}.zip"]
+    # Not one of the tab's tables: "All tables" leaves it out.
+    names = zipfile.ZipFile(
+        io.BytesIO(await _download(user, "download-sampleqc", "zip"))
+    ).namelist()
+    assert not any("qc-bundle" in n for n in names)
+
+
+async def test_readers_get_no_qc_bundle(user):
+    await _open_cohort(user, "reader")
+    open_tab(user, "cohort-tabs", "Sample QC")
+    await user.should_see(marker="download-sampleqc-pedigree", retries=30)
+    await user.should_not_see(marker="download-sampleqc-qc-bundle")
