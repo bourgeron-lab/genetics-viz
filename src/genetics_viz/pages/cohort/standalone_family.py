@@ -52,6 +52,7 @@ from genetics_viz.pages.cohort.components.sample_qc_tab import (
     probe_qc_data,
     render_sample_qc_tab,
 )
+from genetics_viz.utils.genome_qc import probe_family_gqc
 from genetics_viz.pages.cohort.components.str_tab import probe_eh_data, render_str_tab
 from genetics_viz.pages.cohort.components.svs_tab import render_svs_tab
 from genetics_viz.pages.cohort.components.upd_tab import render_upd_tab
@@ -243,15 +244,13 @@ async def standalone_family_page(family_id: str, request: Request) -> None:
                     listener()
 
             if members_data:
-                qc_data, qc_active, qc_acked = family_qc_summary(store, family_id)
+                qc_checked, qc_active, qc_acked = family_qc_summary(store, family_id)
                 with ui.row().classes("w-full gap-4 items-start"):
                     qc_icons["update"] = render_member_selector(
                         members_data=members_data,
                         selected_members=selected_members,
                         data_table_refreshers=data_table_refreshers,
-                        qc_flags=(
-                            flags_by_sample(qc_active) if qc_data is not None else None
-                        ),
+                        qc_flags=(flags_by_sample(qc_active) if qc_checked else None),
                         show_qc_detail=can_write(),
                         qc_acked=flags_by_sample(qc_acked),
                     )
@@ -409,7 +408,10 @@ async def standalone_family_page(family_id: str, request: Request) -> None:
             has_pgs = probe_pgs_data(store.data_dir, family_id)
             has_roh = probe_roh_data(store.data_dir, family_id)
             has_str = probe_eh_data(store.data_dir, family_id)
-            has_qc = probe_qc_data(store.data_dir, family_id)
+            # Sample QC, or genome QC alone (the tab then shows what applies).
+            has_qc = probe_qc_data(store.data_dir, family_id) or probe_family_gqc(
+                store.data_dir, family_id
+            )
             has_upd = probe_family_upd(store.data_dir, family_id)
 
             wombat_state = {"loaded": False}

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Cohorts with genome QC and no sample QC**: the cohort Sample QC tab was disabled for them. It now lists their genome QC flags, counted and per individual, with the DNA and library section, the Flags and genome QC downloads and the QC bundle for ghfc-individuals. The individuals' and families' Sample QC column and the home card's QC figure count the same flags.
+- **Families with genome QC and no sample QC**: the family pages' Sample QC tab was disabled for them. It now lists their genome QC flags in Issues, which curators acknowledge as before, with the DNA and library section and the Flags and genome QC downloads, and says that sex, relatedness and contamination are not checked. The header's QC badge, the member icons and the tab's count include these flags. Families with sample QC are unchanged.
 
 ## [0.49.0] - 2026-12-04
 

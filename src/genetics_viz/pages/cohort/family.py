@@ -55,6 +55,7 @@ from genetics_viz.pages.cohort.components.sample_qc_tab import (
     probe_qc_data,
     render_sample_qc_tab,
 )
+from genetics_viz.utils.genome_qc import probe_family_gqc
 from genetics_viz.pages.cohort.components.str_tab import probe_eh_data, render_str_tab
 from genetics_viz.pages.cohort.components.upd_tab import render_upd_tab
 from genetics_viz.pages.cohort.components.svs_tab import probe_svs_data, render_svs_tab
@@ -165,8 +166,8 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
 
                 @ui.refreshable
                 def qc_badge() -> None:
-                    qc_data, active, acked = qc["summary"]
-                    if qc_data is None:
+                    checked, active, acked = qc["summary"]
+                    if not checked:
                         return
                     counts = count_by_severity(active)
                     summary = severity_summary(counts)
@@ -256,11 +257,7 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
                     members_data=members_data,
                     selected_members=selected_members,
                     data_table_refreshers=data_table_refreshers,
-                    qc_flags=(
-                        flags_by_sample(qc_active)
-                        if qc["summary"][0] is not None
-                        else None
-                    ),
+                    qc_flags=(flags_by_sample(qc_active) if qc["summary"][0] else None),
                     show_qc_detail=can_write(),
                     qc_acked=flags_by_sample(qc_acked),
                 )
@@ -444,7 +441,10 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
             has_pgs = probe_pgs_data(store.data_dir, family_id)
             has_roh = probe_roh_data(store.data_dir, family_id)
             has_str = probe_eh_data(store.data_dir, family_id)
-            has_qc = probe_qc_data(store.data_dir, family_id)
+            # Sample QC, or genome QC alone (the tab then shows what applies).
+            has_qc = probe_qc_data(store.data_dir, family_id) or probe_family_gqc(
+                store.data_dir, family_id, cohort
+            )
             has_upd = probe_family_upd(store.data_dir, family_id)
 
             # Track loading state for each tab
