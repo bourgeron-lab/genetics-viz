@@ -68,7 +68,7 @@ src/genetics_viz/
     sv_read_panel.py              # SV dialog: samplot-like read-evidence panel
     vedette_details.py            # SV dialog for a Vedette call: details card, own call, SVSource
     offthread_panel.py            # Container loaded off-thread, superseded by newer refreshes
-    download_button.py            # Tab Download button: one TSV, or a menu + "All tables (.zip)"
+    download_button.py            # Tab Download button: one TSV, or a menu + "All tables (.zip)"; entries apart (in_zip=False)
     tab_groups.py                 # Tab rows in captioned groups, no icons (cohort and family pages)
     family_tabs.py                # Family pages' tab bar: groups, link value, label, tooltip per tab, older link values
     denovo_evidence.py            # Variant dialog: the denovo step's evidence card for one candidate
@@ -183,6 +183,7 @@ src/genetics_viz/
     genome_qc_plots.py            # ECharts builder for the genome QC metrics, one row per seq_class
     sample_qc_acks.py             # validations/sampleqc.tsv acknowledgements (role-guarded) + UPD-derived ones (Acks)
     sample_qc_export.py           # Sample QC exports: flags (with acks), samples, pairs; role-worded
+    qc_bundle.py                  # QC bundle for ghfc-individuals: cohort sampleqc/genomeqc tables verbatim, acks, manifest; reproducible zip
     export.py                     # TSV/zip helpers, export filenames, person columns (FID, IID, sex, phenotype)
     sample_qc_plots.py            # ECharts builders for the Sample QC views
     validation_files.py           # The validation kinds (SNV/SV/STR/UPD) and their files
@@ -381,6 +382,11 @@ Config files (YAML) are loaded once at module level.
   - The family Issues table lists them greyed and last, with the review and note ("Show acknowledged" hides them). The cohort panel leaves them out unless "Include acknowledged" is on.
   - A review redraws the header badge and member icons through `render_sample_qc_tab(on_acks_changed=...)`. The dialog hangs from an anchor outside the refreshable section, as the STR locus dialog does.
   - **Readers see the status, and the note only for categories with `reader_note: true`** in `sample_qc.yaml` (sex, mendelian, sample quality). Elsewhere a note such as "known cousins" would name what `reader_label` hides.
+- **The QC bundle for ghfc-individuals** (`utils/qc_bundle.py`; the cohort Sample QC tab's Download menu, `download-sampleqc-qc-bundle`, curators and administrators only, apart from "All tables"). The lab register imports ghfc-ngs's QC from it (contract: ghfc-individuals' `docs/proposals/qc-from-genetics-viz.md` §5), so it holds **the pipeline's tables, not the tab's exports** (worded by role, filtered, dated):
+  - `sampleqc/{samples,pairs,flags,inputs}.tsv` and `genomeqc/{samples,flags,inputs}.tsv`: the cohort tables of each step's newest label (`find_qc_labels`, `find_cohort_gqc_labels`), byte for byte, the whole cohort. A missing step leaves its folder and its manifest label out.
+  - `acks.tsv`: `ack_decisions` (the last row per key of `validations/sampleqc.tsv`, `withdrawn` included) for the keys of the included flags, columns `Flag FID SampleA SampleB Status User Timestamp`. **Never the `Note`.** UPD and aneuploidy validations are not exported.
+  - `manifest.tsv` (`key<TAB>value`, a key only when known): `format_version` 1, `cohort`, `ghfc_ngs_version` (the run record's run that last succeeded at the step, matched by run id; never another run's), the labels, `genetics_viz_version`, `tables_modified_at` (newest table mtime, UTC).
+  - **Reproducible bytes** (the register identifies a file by its SHA-256): fixed entry order, entries dated 1980-01-01, stored not deflated (a zlib build can change a deflate stream), no time of making inside. The date is in the file name only (`<cohort>.qc-bundle.<YYYY-MM-DD>.zip`).
 
 ### Genome QC (ghfc-ngs `genomeqc`)
 - **What kind of DNA and library each sample is**, which `sampleqc` cannot say: a genome from an EBV-transformed cell line has the person's genotypes (every relatedness, sex and Mendelian check passes) but its clonal somatic mutations read as de novo calls, and culture can add CNVs and isodisomies. The contract is `modules/genomeqc/scripts/genomeqc_tables` in ghfc-ngs; the vault notes are `ghfc-ngs/Genome QC step.md` and `Cell-line and legacy genomes.md`.

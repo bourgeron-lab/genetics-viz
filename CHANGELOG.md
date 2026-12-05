@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Cohort frequencies outside the family** (ghfc-ngs `freq` step): on the family SNVs/Indels tab, AC, AN, AF and carrier families of the cohort without the family's own genomes, for all members and founders (Columns: "Outside family"), and an "Outside family" row in the variant dialog's cohort frequency card. A variant only this family carries reads AC 0 outside it, with a true AN.
   - AN outside the family needs its members' callable masks: when one is gone or has changed since the version, AN and AF outside are left empty and a line says so.
+- **QC bundle for ghfc-individuals**: curators and administrators get "QC bundle for ghfc-individuals (.zip)" in the cohort Sample QC tab's Download menu, to upload on the register's Imports page. It holds ghfc-ngs's own cohort tables of the newest sampleqc and genomeqc labels, unchanged and for the whole cohort (not the tab's filters), the curators' acknowledgements of those flags without their notes (withdrawals included), and a manifest (labels, versions, when the tables were last written). The same data gives the same file, byte for byte. It is not part of "All tables (.zip)".
 
 ## [0.49.0] - 2026-12-04
 

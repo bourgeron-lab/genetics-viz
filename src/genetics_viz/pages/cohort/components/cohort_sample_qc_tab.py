@@ -48,6 +48,7 @@ from genetics_viz.utils.export import (
     rows_to_tsv,
 )
 from genetics_viz.utils.pedigree_history import history_html
+from genetics_viz.utils.qc_bundle import build_qc_bundle
 from genetics_viz.utils.roh import to_float
 from genetics_viz.utils.sample_qc import (
     HUB_MINIMUM,
@@ -494,7 +495,9 @@ def _download_menu(
     """Flags, samples and pairs of the shown individuals, apart or zipped.
 
     Also the cohort pedigree as it is now (the whole file, as written) and,
-    for curators, the history of the edits genetics-viz made to it.
+    for curators, the history of the edits genetics-viz made to it and the QC
+    bundle for ghfc-individuals (``qc_bundle``: the whole cohort's tables as
+    ghfc-ngs wrote them, never the filters; not in "All tables").
     """
     user = get_current_user() or ""
 
@@ -602,6 +605,17 @@ def _download_menu(
                     cohort.name, "genomeqc", "samples", tag=state["gqc_label"]
                 ),
                 build_genome,
+            )
+        )
+    if show_detail:
+        downloads.append(
+            Download(
+                "qc-bundle",
+                "QC bundle for ghfc-individuals (.zip)",
+                lambda: export_filename(cohort.name, "qc-bundle", ext="zip"),
+                lambda: build_qc_bundle(cohort, store.data_dir),
+                media_type="application/zip",
+                in_zip=False,
             )
         )
     download_button(
