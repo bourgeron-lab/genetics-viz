@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - AN outside the family needs its members' callable masks: when one is gone or has changed since the version, AN and AF outside are left empty and a line says so.
 - **QC bundle for ghfc-individuals**: curators and administrators get "QC bundle for ghfc-individuals (.zip)" in the cohort Sample QC tab's Download menu, to upload on the register's Imports page. It holds ghfc-ngs's own cohort tables of the newest sampleqc and genomeqc labels, unchanged and for the whole cohort (not the tab's filters), the curators' acknowledgements of those flags without their notes (withdrawals included), and a manifest (labels, versions, when the tables were last written). The same data gives the same file, byte for byte. It is not part of "All tables (.zip)".
 
+### Fixed
+- **Cohorts with genome QC and no sample QC**: the cohort Sample QC tab was disabled for them. It now lists their genome QC flags, counted and per individual, with the DNA and library section, the Flags and genome QC downloads and the QC bundle for ghfc-individuals. The individuals' and families' Sample QC column and the home card's QC figure count the same flags.
+
 ## [0.49.0] - 2026-12-04
 
 ### Added
