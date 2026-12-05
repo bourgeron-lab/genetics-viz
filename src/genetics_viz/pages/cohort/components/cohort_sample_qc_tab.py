@@ -15,6 +15,10 @@ other cohort tabs' are. Wording follows the user's role (see ``sample_qc``).
 Flags a curator acknowledged (``sample_qc_acks``) are left out of the counts,
 the flagged individuals and the plot marks, unless "Include acknowledged" is
 on; they are then listed greyed.
+
+A cohort with genome QC (``genomeqc``) and no sample QC gets the counts and
+flagged individuals of its genome flags, the DNA and library section and the
+downloads (the QC bundle included); relatives and plots need somalier's.
 """
 
 import asyncio
@@ -505,9 +509,6 @@ def _download_menu(
         return _keys(filtered_state)
 
     def flags() -> List[FlagRow]:
-        qc: Optional[QcData] = state["qc"]
-        if qc is None:
-            return []
         shown = keys()
         return [f for f in _all_flags(state) if any(k in shown for k in f.keys)]
 
@@ -559,17 +560,23 @@ def _download_menu(
         return rows_to_tsv(rows, columns)
 
     def filename(table: Optional[str], ext: str = "tsv") -> Callable[[], str]:
+        # Genome QC alone: its flags are the tab's, under its label.
+        if not state["label"]:
+            return lambda: export_filename(
+                cohort.name, "genomeqc", table, tag=state["gqc_label"], ext=ext
+            )
         return lambda: export_filename(
             cohort.name, "sampleqc", table, tag=state["label"], ext=ext
         )
 
-    downloads = [
-        Download("flags", "Flags", filename("flags"), build_flags),
-        Download(
-            "samples", "Sex and sample quality", filename("samples"), build_samples
-        ),
-        Download("pairs", "Pairs (relatedness)", filename("pairs"), build_pairs),
-    ]
+    downloads = [Download("flags", "Flags", filename("flags"), build_flags)]
+    if state["label"]:
+        downloads += [
+            Download(
+                "samples", "Sex and sample quality", filename("samples"), build_samples
+            ),
+            Download("pairs", "Pairs (relatedness)", filename("pairs"), build_pairs),
+        ]
 
     def build_pedigree() -> str:
         return cohort.pedigree_file.read_text(encoding="utf-8")
@@ -646,16 +653,17 @@ def render_cohort_sample_qc_tab(
     """
     qc_dir = get_cohort_qc_dir(cohort)
     labels = find_qc_labels(qc_dir, cohort.name)
-    if not labels:
+    gqc_labels = find_cohort_gqc_labels(get_cohort_gqc_dir(cohort), cohort.name)
+    if not labels and not gqc_labels:
         ui.label(f"No cohort-level sample QC results in: {qc_dir}").classes(
             "text-gray-500 italic"
         )
         return
 
     show_detail = can_write()
-    gqc_labels = find_cohort_gqc_labels(get_cohort_gqc_dir(cohort), cohort.name)
     state: Dict[str, Any] = {
-        "label": labels[0],
+        # "" when the cohort has genome QC only.
+        "label": labels[0] if labels else "",
         "qc": None,
         "loading": True,
         "include_acked": False,
@@ -666,7 +674,7 @@ def render_cohort_sample_qc_tab(
     }
 
     def read() -> Tuple[Optional[QcData], Optional[GenomeQc]]:
-        qc = load_cohort_qc(cohort, state["label"])
+        qc = load_cohort_qc(cohort, state["label"]) if state["label"] else None
         gqc = load_cohort_gqc(cohort) if state["has_genome"] else None
         return qc, gqc
 
@@ -690,6 +698,10 @@ def render_cohort_sample_qc_tab(
             ui.label("Sample QC").classes("text-lg font-semibold text-blue-700")
             if len(labels) == 1:
                 ui.label(f"somalier · {labels[0]}").classes("text-xs text-gray-500")
+            elif not labels:
+                ui.label(f"genome QC · {gqc_labels[0]}").classes(
+                    "text-xs text-gray-500"
+                )
             ui.space()
             qc_steps = [
                 s for s in allowed_steps(cohort) if s in ("sampleqc", "genomeqc")
@@ -717,7 +729,7 @@ def render_cohort_sample_qc_tab(
             # data route serves it to curators only (utils/access.py).
             report = (
                 cohort_report_url(cohort, labels[0], get_static_prefix())
-                if show_detail
+                if show_detail and labels
                 else None
             )
             if report:
@@ -752,6 +764,9 @@ def render_cohort_sample_qc_tab(
                     ui.label("Reading the cohort's sample QC tables…").classes(
                         "text-xs text-gray-500"
                     )
+                return
+            if not state["label"]:
+                render_genome_only()
                 return
             if qc is None or qc.samples is None:
                 ui.label(f"No cohort samples table for {state['label']}").classes(
@@ -837,6 +852,42 @@ def render_cohort_sample_qc_tab(
                 render_cohort_genome_qc(
                     state["gqc"], keys, acks, show_detail, loading=False
                 )
+
+        def render_genome_only() -> None:
+            """No somalier tables: the genome flags, counted, and the section."""
+            gqc: Optional[GenomeQc] = state["gqc"]
+            if gqc is None or gqc.samples is None:
+                ui.label(f"No cohort samples table for {state['gqc_label']}").classes(
+                    "text-gray-500 italic"
+                )
+                return
+            keys = _keys(filtered_state)
+            checked = {
+                ((r.get("family_id") or ""), (r.get("sample") or ""))
+                for r in gqc.sample_rows()
+            } & keys
+            acks = load_acks(store.data_dir)
+            all_flags = _all_flags(state)
+            active, acked = split_acknowledged(all_flags, acks)
+            by_key = flags_by_key(all_flags if state["include_acked"] else active)
+            acked_shown = sum(1 for f in acked if any(k in checked for k in f.keys))
+            note = (
+                f"{len(checked)} of {len(keys)} shown individuals have a genome QC."
+                " No sample QC (somalier) for this cohort: sex, relatedness and"
+                " contamination are not checked."
+            )
+            if acked_shown:
+                note += f" {acked_shown} acknowledged flag(s)" + (
+                    " counted." if state["include_acked"] else " not counted."
+                )
+            ui.label(note).classes("text-xs text-gray-500").mark(
+                "cohort-qc-genome-only"
+            )
+            _render_counts(by_key, checked)
+            _subtitle("Flagged individuals")
+            _render_flagged(by_key, checked, {}, cohort.name, show_detail, acks)
+            _subtitle("DNA and library")
+            render_cohort_genome_qc(gqc, keys, acks, show_detail, loading=False)
 
         render_body()
         refreshers.append(render_body.refresh)

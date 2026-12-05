@@ -33,8 +33,12 @@ from genetics_viz.utils.diagnostic_badges import (
 from genetics_viz.utils.diagnostic_files import diagnostic_paths
 from genetics_viz.utils.family_status import StatusCounts, cohort_status_counts
 from genetics_viz.utils.pedigree import load_family_pedigree
-from genetics_viz.utils.genome_qc import cohort_flags
-from genetics_viz.utils.sample_qc import cohort_headline, severity_info
+from genetics_viz.utils.genome_qc import cohort_flags, probe_cohort_gqc
+from genetics_viz.utils.sample_qc import (
+    cohort_headline,
+    severity_info,
+    worst_by_individual,
+)
 from genetics_viz.utils.sample_qc_acks import load_acks
 from genetics_viz.utils.pedigree_labels import (
     PHENO_LABELS,
@@ -138,12 +142,16 @@ def _gather_qc_headlines(
 ) -> Dict[str, Dict[str, int]]:
     """Every cohort's sample QC counts in one offloaded pass (two small reads each).
 
-    Flags a curator acknowledged do not count.
+    Flags a curator acknowledged do not count. A cohort with genome QC and no
+    sample QC counts its genome flags alone.
     """
     acknowledged = load_acks(data_dir)
     out = {}
     for cohort in cohorts:
-        counts = cohort_headline(cohort, acknowledged, cohort_flags(cohort))
+        genome = cohort_flags(cohort)
+        counts = cohort_headline(cohort, acknowledged, genome)
+        if counts is None and probe_cohort_gqc(cohort):
+            counts = worst_by_individual(f for f in genome if f not in acknowledged)
         if counts is not None:
             out[cohort.name] = counts
     return out
@@ -211,7 +219,7 @@ def _render_qc_summary(counts: Dict[str, int]) -> None:
     high, medium = counts.get("high", 0), counts.get("medium", 0)
     color = severity_info("high")["color"] if high else "#2e7d32"
     tip = (
-        f"Sample QC (somalier): {high} individual(s) with a high-severity issue,"
+        f"Sample QC: {high} individual(s) with a high-severity issue,"
         f" {medium} more with a medium one. Details on the cohort page."
     )
     with ui.column().classes("items-center").tooltip(tip):

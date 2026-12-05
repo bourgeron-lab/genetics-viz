@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import io
+import zipfile
 
 import datagen
 from nicegui import ui
@@ -174,3 +175,65 @@ async def test_no_note_without_a_cell_line(user):
     open_tab(user, "family-tabs", "SVs")
     await user.should_see(marker="svs-subtabs", retries=30)
     await user.should_not_see(marker="cell-line-note-cnv")
+
+
+def _genome_qc_only(data_dir) -> None:
+    """DEMO with the genomeqc tables and no sampleqc cohort table."""
+    datagen.add_genomeqc_tables(data_dir)
+    qc = data_dir / "cohorts" / "DEMO" / "qc"
+    for path in qc.glob(f"DEMO.{datagen.QC_LABEL}.*"):
+        path.unlink()
+
+
+async def test_cohort_with_genome_qc_only(user, monkeypatch, data_dir):
+    _genome_qc_only(data_dir)
+    await login(user, "curator")
+    tables = capture_tables(monkeypatch)
+    await user.open("/cohort/DEMO")
+    await user.should_see("6 samples", retries=10)
+    # The individuals' Sample QC column holds the genome flags.
+    individuals = next(t for t in tables if "Sample ID" in t["columns"])
+    qc = {r["Sample ID"]: r.get("_qc_cats") for r in individuals["rows"]}
+    assert qc["S4"] == ["Not checked"]
+    assert qc["S2"] == ["No issue"]
+    assert qc["S3"] and qc["S3"] != ["No issue"]
+    open_tab(user, "cohort-tabs", "Sample QC")
+    await user.should_see(marker="cohort-qc-genome-only", retries=30)
+    await user.should_see("5 of 6 shown individuals have a genome QC")
+    await user.should_see(marker="cohort-genome-qc-chart", retries=30)
+    flagged = [t for t in tables if "issues" in t["columns"]][-1]
+    assert {r["sample"] for r in flagged["rows"]} == {"S3", "S5", "S6"}
+    # No somalier tables: no samples or pairs export, the flags are genome QC's.
+    await user.should_not_see(marker="download-sampleqc-samples")
+    content = await _download(user, "download-sampleqc", "flags")
+    reader = csv.DictReader(io.StringIO(content.decode()), delimiter="\t")
+    assert {r["code"] for r in reader} == {"CELL_LINE", "EBV_TRACE", "LOW_DEPTH"}
+    archive = zipfile.ZipFile(
+        io.BytesIO(await _download(user, "download-sampleqc", "qc-bundle"))
+    )
+    assert archive.namelist() == [
+        "manifest.tsv",
+        "genomeqc/samples.tsv",
+        "genomeqc/flags.tsv",
+        "genomeqc/inputs.tsv",
+        "acks.tsv",
+    ]
+
+
+async def test_reader_gets_no_qc_bundle_with_genome_qc_only(user, data_dir):
+    _genome_qc_only(data_dir)
+    await login(user, "reader")
+    await user.open("/cohort/DEMO")
+    await user.should_see("6 samples", retries=10)
+    open_tab(user, "cohort-tabs", "Sample QC")
+    await user.should_see(marker="cohort-qc-genome-only", retries=30)
+    await user.should_see(marker="download-sampleqc-flags", retries=30)
+    await user.should_not_see(marker="download-sampleqc-qc-bundle")
+
+
+async def test_home_card_counts_genome_qc_only(user, data_dir):
+    _genome_qc_only(data_dir)
+    await login(user, "reader")
+    await user.open("/")
+    # S3's CELL_LINE is high: the card's QC figure comes from genome QC alone.
+    await user.should_see("QC issues", retries=30)

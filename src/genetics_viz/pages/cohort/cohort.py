@@ -105,6 +105,7 @@ from genetics_viz.utils.review_counts import (
     workflow_pills,
 )
 from genetics_viz.utils.genome_qc import cohort_flags as genome_flags
+from genetics_viz.utils.genome_qc import load_cohort_gqc
 from genetics_viz.utils.sample_qc import (
     CATEGORIES,
     category_badges,
@@ -623,23 +624,34 @@ def cohort_page(cohort_name: str, request: Request) -> None:
             cohort_qc = load_cohort_qc(cohort)
         except Exception:
             cohort_qc = None
+        # A cohort with genome QC and no sample QC: its samples are the
+        # checked ones, its flags the only ones.
+        try:
+            cohort_gqc = None if cohort_qc else load_cohort_gqc(cohort)
+        except Exception:
+            cohort_gqc = None
+        has_qc = cohort_qc is not None or cohort_gqc is not None
         # Flags a curator acknowledged leave the badges and "Any issue"; they
         # get one grey badge, which the filter's "Acknowledged" option finds.
         qc_acks = load_acks(store.data_dir)
         # The genome QC flags (cohort level only) count with them.
         qc_active, qc_acked = (
-            split_acknowledged(list(cohort_qc.flags) + genome_flags(cohort), qc_acks)
-            if cohort_qc
+            split_acknowledged(
+                (list(cohort_qc.flags) if cohort_qc else []) + genome_flags(cohort),
+                qc_acks,
+            )
+            if has_qc
             else ([], [])
         )
         qc_by_key = flags_by_key(qc_active)
         qc_acked_by_key = flags_by_key(qc_acked)
+        checked_source = cohort_qc or cohort_gqc
         qc_checked = (
             {
                 ((r.get("family_id") or ""), (r.get("sample") or ""))
-                for r in cohort_qc.sample_rows()
+                for r in checked_source.sample_rows()
             }
-            if cohort_qc
+            if checked_source
             else set()
         )
         show_qc_detail = can_write()
@@ -654,7 +666,7 @@ def cohort_page(cohort_name: str, request: Request) -> None:
         qc_checked_families = {fid for fid, _sid in qc_checked}
 
         def qc_fields(fid: str, sid: str) -> Dict[str, Any]:
-            if cohort_qc is None:
+            if not has_qc:
                 return {}
             return qc_cell(
                 qc_by_key.get((fid, sid), []),
@@ -663,7 +675,7 @@ def cohort_page(cohort_name: str, request: Request) -> None:
             )
 
         def family_qc_fields(fid: str) -> Dict[str, Any]:
-            if cohort_qc is None:
+            if not has_qc:
                 return {}
             flags, acked = family_flags.get(fid, []), family_acked.get(fid, [])
             return compact_qc_cell(
@@ -769,7 +781,7 @@ def cohort_page(cohort_name: str, request: Request) -> None:
             "De novo QC": probe_cohort_denovo(cohort),
             "SNVs/Indels": probe_cohort_snvs(cohort),
             "SVs": probe_cohort_svs(store, cohort),
-            "Sample QC": probe_cohort_qc_data(cohort),
+            "Sample QC": probe_cohort_qc_data(cohort) or cohort_gqc is not None,
             "Workflow": cohort.params_file is not None,
         }
 
@@ -778,7 +790,7 @@ def cohort_page(cohort_name: str, request: Request) -> None:
             sex_values,
             phenotype_values,
             diag_filter_options,
-            with_qc=cohort_qc is not None,
+            with_qc=has_qc,
             with_upd=cohort_upd is not None,
         )
         n_total = len(all_individuals)
