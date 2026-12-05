@@ -13,7 +13,9 @@ Four blocks, each a table beside the plot that reads it:
    class, alignment and variant-call metrics, over the cohort by class.
 
 The ``genomeqc`` flags exist at cohort level only; they join the Issues with
-the others (``genome_qc.family_flags``), acknowledged the same way.
+the others (``genome_qc.family_flags``), acknowledged the same way. A family
+with genome QC and no sample QC gets the Issues (its genome flags) and the DNA
+and library section; relationships, sex and quality need somalier's tables.
 
 The family's own files are a few KB and read at once. The cohort's add the
 cross-family flags and the plots' background; they are read off-thread, so
@@ -824,7 +826,8 @@ def _download_menu(
     """Flags, samples and pairs of the selected members, apart or zipped.
 
     Cohort-level flags and cross-family pairs are in once the cohort's tables
-    are read, as on the tab.
+    are read, as on the tab. With genome QC alone: the flags and the genome
+    QC table only.
     """
 
     def members() -> Set[str]:
@@ -899,17 +902,27 @@ def _download_menu(
         return rows_to_tsv(rows, columns)
 
     def filename(table: Optional[str], ext: str = "tsv") -> Callable[[], str]:
+        # Genome QC alone: its flags are the tab's, under its label.
+        if state["qc"] is None:
+            return lambda: export_filename(
+                family_id,
+                "genomeqc",
+                table,
+                tag=state["gqc"].label if state["gqc"] else None,
+                ext=ext,
+            )
         return lambda: export_filename(
             family_id, "sampleqc", table, tag=state["qc"].label, ext=ext
         )
 
-    downloads = [
-        Download("flags", "Flags", filename("flags"), build_flags),
-        Download(
-            "samples", "Sex and sample quality", filename("samples"), build_samples
-        ),
-        Download("pairs", "Pairs (relatedness)", filename("pairs"), build_pairs),
-    ]
+    downloads = [Download("flags", "Flags", filename("flags"), build_flags)]
+    if state["qc"] is not None:
+        downloads += [
+            Download(
+                "samples", "Sex and sample quality", filename("samples"), build_samples
+            ),
+            Download("pairs", "Pairs (relatedness)", filename("pairs"), build_pairs),
+        ]
     if state["gqc_loading"] or state["gqc"] is not None:
         downloads.append(
             Download(
@@ -963,16 +976,20 @@ def render_sample_qc_tab(
             tab adds its own redraw
     """
     family_qc = load_family_qc(store.data_dir, family_id)
-    if family_qc is None:
+    cohort = store.cohorts.get(cohort_name) if cohort_name else None
+    has_genome = probe_family_gqc(store.data_dir, family_id, cohort)
+    if family_qc is None and not has_genome:
         ui.label(
             f"No sample QC results found in: {get_family_qc_dir(store.data_dir, family_id)}"
         ).classes("text-gray-500 italic")
         return
 
     show_detail = can_write()
-    cohort = store.cohorts.get(cohort_name) if cohort_name else None
-    has_cohort = cohort is not None and probe_cohort_qc_data(cohort)
-    has_genome = probe_family_gqc(store.data_dir, family_id, cohort)
+    # Without somalier's family tables (genome QC alone) there is nothing to
+    # add the cohort's cross-family flags and plots' background to.
+    has_cohort = (
+        family_qc is not None and cohort is not None and probe_cohort_qc_data(cohort)
+    )
     state: Dict[str, Any] = {
         "qc": family_qc,
         "cohort_qc": None,
@@ -1018,6 +1035,8 @@ def render_sample_qc_tab(
         )
         if gqc is not None and gqc.flagged:
             state["genome_flags"] = gqc.flags
+        if family_qc is None and gqc is not None:
+            provenance.text = f"genome QC · {gqc.label}"
         render_content.refresh()
 
     async def load_cohort() -> None:
@@ -1035,9 +1054,9 @@ def render_sample_qc_tab(
 
     with ui.row().classes("w-full items-center gap-2 mb-2"):
         ui.label("Sample QC").classes("text-lg font-semibold text-blue-700")
-        provenance = ui.label(f"somalier · {family_qc.label}").classes(
-            "text-xs text-gray-500"
-        )
+        provenance = ui.label(
+            f"somalier · {family_qc.label}" if family_qc else "genome QC"
+        ).classes("text-xs text-gray-500")
         ui.space()
 
         def on_show_acked(e: Any) -> None:
@@ -1059,7 +1078,7 @@ def render_sample_qc_tab(
             store, family_id, cohort_name, selected_members, state, show_detail
         )
 
-    if len(family_qc.labels) > 1:
+    if family_qc is not None and len(family_qc.labels) > 1:
 
         def on_label(e: Any) -> None:
             state["qc"] = (
@@ -1109,17 +1128,19 @@ def render_sample_qc_tab(
             + state["genome_flags"]
         )
         open_flags = [f for f in all_flags if f not in acks]
-        qc: QcData = state["qc"]
+        qc: Optional[QcData] = state["qc"]
         await open_pedigree_editor(
             pedigree_anchor,
             store,
             family_id,
             flags=flags_by_sample(open_flags),
             # The family's own tables: the pairs within it, as the pipeline
-            # compares them with the pedigree.
+            # compares them with the pedigree (none with genome QC alone).
             qc=QcContext(
-                pairs=[p for p in pair_rows(qc.pairs) if not p.cross_family],
-                samples=qc.sample_rows(),
+                pairs=[
+                    p for p in pair_rows(qc.pairs if qc else None) if not p.cross_family
+                ],
+                samples=qc.sample_rows() if qc else [],
                 # Acknowledged ones too: a UPD_CANDIDATE still explains its pair.
                 flags=all_flags,
                 # The cohort's pairs with other families: where a sample may
@@ -1189,14 +1210,78 @@ def render_sample_qc_tab(
             acks_saved,
         )
 
+    def render_genome_section(members: List[str], acks: Acks) -> None:
+        _section(
+            "DNA and library",
+            "What kind of DNA and library each member is: cell line, read"
+            " length and PCR, alignment and variant calls (genomeqc).",
+        )
+        render_family_genome_qc(
+            state["gqc"],
+            state["gqc_reference"],
+            members,
+            acks,
+            show_detail,
+            state["stats_links"],
+            state["gqc_loading"],
+        )
+
+    def render_genome_only(members: List[str]) -> None:
+        """No somalier tables: the genome flags as the Issues, and the section."""
+        member_set = set(members)
+        acks = load_acks(store.data_dir)
+        flags = [
+            f for f in state["genome_flags"] if any(s in member_set for s in f.samples)
+        ]
+        hidden_acked = 0
+        if not state["show_acked"]:
+            active = [f for f in flags if f not in acks]
+            hidden_acked = len(flags) - len(active)
+            flags = active
+        gqc = state["gqc"]
+        checked = (
+            {r.get("sample") for r in gqc.sample_rows()} if gqc is not None else None
+        )
+        note = (
+            "No sample QC (somalier) for this family: sex, relatedness and"
+            " contamination are not checked."
+        )
+        if checked is not None:
+            not_checked = [m for m in members if m not in checked]
+            if not_checked:
+                note += f" No genome QC for: {', '.join(not_checked)}."
+        if cohort is None:
+            note += (
+                " Genome QC flags are raised at the cohort level; open the family"
+                " from its cohort to see them."
+            )
+        ui.label(note).classes("text-xs text-gray-500 mt-1").mark(
+            "family-qc-genome-only"
+        )
+        _section("Issues", "Flags raised by the pipeline, most severe first.")
+        _render_issues(
+            flags,
+            acks,
+            family_id,
+            cohort_name,
+            show_detail,
+            "",
+            hidden_acked=hidden_acked,
+            on_review=review if show_detail else None,
+        )
+        render_genome_section(members, acks)
+
     @ui.refreshable
     def render_content() -> None:
-        qc: QcData = state["qc"]
+        qc: Optional[QcData] = state["qc"]
         cohort_qc: Optional[QcData] = state["cohort_qc"]
         members = [m for m in selected_members["value"]]
         member_set = set(members)
         if not members:
             ui.label("No members selected").classes("text-gray-500 italic")
+            return
+        if qc is None:
+            render_genome_only(members)
             return
         sample_rows = [r for r in qc.sample_rows() if r.get("sample") in member_set]
         qc_members = [r["sample"] for r in sample_rows]
@@ -1322,20 +1407,7 @@ def render_sample_qc_tab(
         )
 
         if has_genome:
-            _section(
-                "DNA and library",
-                "What kind of DNA and library each member is: cell line, read"
-                " length and PCR, alignment and variant calls (genomeqc).",
-            )
-            render_family_genome_qc(
-                state["gqc"],
-                state["gqc_reference"],
-                members,
-                acks,
-                show_detail,
-                state["stats_links"],
-                state["gqc_loading"],
-            )
+            render_genome_section(members, acks)
 
     render_content()
     data_table_refreshers.append(render_content.refresh)
@@ -1349,23 +1421,26 @@ def render_sample_qc_tab(
 
 def family_qc_summary(
     store: Any, family_id: str, cohort: Any = None
-) -> Tuple[Optional[QcData], List[FlagRow], List[FlagRow]]:
-    """The family's QC tables, then its flags still counting and those acknowledged.
+) -> Tuple[bool, List[FlagRow], List[FlagRow]]:
+    """Whether the family has QC, then its flags still counting and those acknowledged.
 
     For the page header and the member icons. The family files are a few KB,
     and so is the cohort's genome QC flags table, whose flags are added
     (``genome_qc.family_flags``); the other cohort-level flags are left to
-    the tab. Call it again after a review.
+    the tab. A family with genome QC and no sample QC has those flags alone.
+    Call it again after a review.
     """
     try:
         qc = load_family_qc(store.data_dir, family_id)
+        checked = qc is not None or probe_family_gqc(store.data_dir, family_id, cohort)
     except Exception:
         logger.warning("Failed to read sample QC of %s", family_id, exc_info=True)
-        return None, [], []
-    if qc is None:
-        return None, [], []
+        return False, [], []
+    if not checked:
+        return False, [], []
     flags = sorted(
-        list(qc.flags) + family_flags(cohort, family_id), key=lambda f: -f.rank
+        (list(qc.flags) if qc else []) + family_flags(cohort, family_id),
+        key=lambda f: -f.rank,
     )
     active, acked = split_acknowledged(flags, load_acks(store.data_dir))
-    return qc, active, acked
+    return True, active, acked

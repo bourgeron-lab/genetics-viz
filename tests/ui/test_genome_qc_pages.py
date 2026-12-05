@@ -8,7 +8,7 @@ import zipfile
 import datagen
 from nicegui import ui
 from nicegui.testing import User
-from ui_helpers import capture_tables, login, open_tab
+from ui_helpers import badge_text, capture_tables, login, open_tab
 
 ACK_ROW = (
     "CELL_LINE\t1001\tS3\t\tconfirmed\tKnown LCL, primary DNA requested\tcurator"
@@ -177,12 +177,20 @@ async def test_no_note_without_a_cell_line(user):
     await user.should_not_see(marker="cell-line-note-cnv")
 
 
-def _genome_qc_only(data_dir) -> None:
-    """DEMO with the genomeqc tables and no sampleqc cohort table."""
+def _genome_qc_only(data_dir, families: bool = False) -> None:
+    """DEMO with the genomeqc tables and no sampleqc cohort table.
+
+    With ``families``, DEMO's families lose their sampleqc tables too.
+    """
     datagen.add_genomeqc_tables(data_dir)
     qc = data_dir / "cohorts" / "DEMO" / "qc"
     for path in qc.glob(f"DEMO.{datagen.QC_LABEL}.*"):
         path.unlink()
+    if families:
+        for fid in ("1001", "1002", "AU-X-1"):
+            fam_qc = datagen.family_dir(data_dir, fid) / "qc"
+            for path in fam_qc.glob(f"{fid}.{datagen.QC_LABEL}.*"):
+                path.unlink()
 
 
 async def test_cohort_with_genome_qc_only(user, monkeypatch, data_dir):
@@ -237,3 +245,105 @@ async def test_home_card_counts_genome_qc_only(user, data_dir):
     await user.open("/")
     # S3's CELL_LINE is high: the card's QC figure comes from genome QC alone.
     await user.should_see("QC issues", retries=30)
+
+
+async def _open_genome_only_family(user, monkeypatch, username, page):
+    await login(user, username)
+    tables = capture_tables(monkeypatch)
+    await user.open(page)
+    await user.should_see("Family:", retries=10)
+    open_tab(user, "family-tabs", "Sample QC")
+    await user.should_see(marker="family-qc-genome-only", retries=30)
+    await user.should_not_see("Reading the genome QC tables", retries=30)
+    return tables
+
+
+async def test_family_with_genome_qc_only(user, monkeypatch, data_dir):
+    _genome_qc_only(data_dir, families=True)
+    tables = await _open_genome_only_family(
+        user, monkeypatch, "curator", "/cohort/DEMO/family/1001"
+    )
+    # The header, the member icons and the tab's badge count CELL_LINE alone.
+    await user.should_see("QC: 1 high")
+    await user.should_see("Cell line: S3")
+    assert await badge_text(user, "qc-tab-count") == "1"
+    await user.should_see("sex, relatedness and contamination are not checked")
+    await user.should_see("genome QC · gqc_v1")
+    # The Issues hold the genome flag, with the review action; no somalier
+    # sections.
+    issues = _issues(tables)
+    assert "DNA from a cell line" in _texts(issues["rows"])
+    assert issues["columns"][0] == "actions"
+    await user.should_not_see("Sex and karyotype")
+    await user.should_not_see("Sample quality")
+    await user.should_see("DNA and library")
+    await user.should_see(marker="genome-qc-chart", retries=30)
+    assert {r["sample"] for r in _genome_table(tables)["rows"]} == {"S1", "S2", "S3"}
+    await user.should_see(marker="pedigree-edit")
+    # Downloads: the flags (named genomeqc) and the genome QC table only.
+    await user.should_not_see(marker="download-sampleqc-samples")
+    await user.should_not_see(marker="download-sampleqc-pairs")
+    content = await _download(user, "download-sampleqc", "flags")
+    reader = csv.DictReader(io.StringIO(content.decode()), delimiter="\t")
+    assert {r["code"] for r in reader} == {"CELL_LINE"}
+    content = await _download(user, "download-sampleqc", "genome")
+    assert b"S3" in content
+
+
+async def test_family_with_genome_qc_only_acknowledged(user, monkeypatch, data_dir):
+    _genome_qc_only(data_dir, families=True)
+    with open(data_dir / "validations" / "sampleqc.tsv", "a") as fh:
+        fh.write(ACK_ROW)
+    tables = await _open_genome_only_family(
+        user, monkeypatch, "curator", "/cohort/DEMO/family/1001"
+    )
+    await user.should_see("QC ok")
+    await user.should_see("Cell line: S3")
+    await user.should_see("besides acknowledged ones")
+    row = _issues(tables)["rows"][0]
+    assert row["review"] == "Confirmed issue"
+    assert row["note"] == "Known LCL, primary DNA requested"
+
+
+async def test_reader_family_with_genome_qc_only(user, monkeypatch, data_dir):
+    _genome_qc_only(data_dir, families=True)
+    tables = await _open_genome_only_family(
+        user, monkeypatch, "reader", "/cohort/DEMO/family/AU-X-1"
+    )
+    issues = _issues(tables)
+    texts = _texts(issues["rows"])
+    assert "Atypical DNA signal" in texts and "EBV" not in texts
+    assert "actions" not in issues["columns"]
+    await user.should_not_see("Sex and karyotype")
+    await user.should_not_see(marker="pedigree-edit")
+    table = _genome_table(tables)
+    assert "ebv_copies_per_cell" not in table["columns"]
+    await user.should_not_see(marker="download-sampleqc-samples")
+    content = await _download(user, "download-sampleqc", "flags")
+    reader = csv.DictReader(io.StringIO(content.decode()), delimiter="\t")
+    assert {r["code"] for r in reader} == {"EBV_TRACE", "LOW_DEPTH"}
+
+
+async def test_standalone_family_with_genome_qc_only(user, monkeypatch, data_dir):
+    _genome_qc_only(data_dir, families=True)
+    tables = await _open_genome_only_family(
+        user, monkeypatch, "curator", "/family/1001"
+    )
+    # No cohort: the metrics, no flag (raised at the cohort level only).
+    await user.should_see("open the family from its cohort to see them")
+    await user.should_see("DNA and library")
+    rows = {r["sample"]: r for r in _genome_table(tables)["rows"]}
+    assert rows["S3"]["ebv_copies_per_cell"] == 152.3
+
+
+async def test_family_without_any_qc_has_no_tab(user, data_dir):
+    # Neither step: the tab stays disabled, as before.
+    for fid in ("1001",):
+        fam_qc = datagen.family_dir(data_dir, fid) / "qc"
+        for path in fam_qc.glob(f"{fid}.{datagen.QC_LABEL}.*"):
+            path.unlink()
+    await login(user, "curator")
+    await user.open("/cohort/DEMO/family/1001")
+    await user.should_see("Family: 1001", retries=10)
+    await user.should_not_see("QC ok")
+    await user.should_not_see(marker="qc-tab-count")

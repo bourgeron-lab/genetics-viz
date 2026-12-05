@@ -250,16 +250,17 @@ def qc_family_to_review(
 ) -> ReviewCount:
     """:func:`qc_to_review` of the family's own QC files, acknowledgements applied.
 
-    With its genome QC flags (cohort level only), as the header badge.
+    With its genome QC flags (cohort level only), as the header badge; a
+    family with genome QC and no sample QC counts those alone.
     """
     try:
         qc = load_family_qc(data_dir, family_id)
     except Exception:
         logger.warning("Failed to read sample QC of %s", family_id, exc_info=True)
         return ReviewCount()
-    if qc is None:
+    flags = (list(qc.flags) if qc else []) + genome_qc.family_flags(cohort, family_id)
+    if not flags:
         return ReviewCount()
-    flags = list(qc.flags) + genome_qc.family_flags(cohort, family_id)
     active, _ = split_acknowledged(flags, load_acks(data_dir))
     return qc_to_review(active, upd_tab)
 
