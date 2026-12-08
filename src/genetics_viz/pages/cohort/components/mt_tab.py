@@ -2,7 +2,10 @@
 
 A QC strip, one card per selected member (status, mtCN, haplogroup, the
 maternal-lineage check), then the transmission table: one row per allele and
-member, the child's level beside the mother's. The display rules are those of
+member, the child's level beside the mother's, with filters in its header
+(opening on the coding region and the calls Mutect2 passed). A row's review
+(:func:`genetics_viz.components.mt_dialog.show_mt_dialog`) shows the reads on
+chrM with the mother's, and records a validation and a diagnostic. The display rules are those of
 :mod:`genetics_viz.utils.mito`: the ``LOW`` tier hidden behind a switch, filtered
 calls, artefact sites and a cell line's heteroplasmies greyed, nothing worded
 as pathogenic.
@@ -15,11 +18,16 @@ from typing import Any, Callable, Dict, List, Optional
 from nicegui import ui
 
 from genetics_viz.components.download_button import Download, download_button
+from genetics_viz.components.mt_dialog import show_mt_dialog
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.utils.auth import can_write
 from genetics_viz.utils.export import export_filename, rows_to_tsv
 from genetics_viz.utils.mito import (
+    DEFAULT_FAMILY_FILTERS,
+    FAMILY_FILTER_FIELDS,
     MitoFamily,
+    apply_filters,
+    filter_options,
     lineage_summary,
     load_family_mito,
     member_cards,
@@ -27,15 +35,23 @@ from genetics_viz.utils.mito import (
     probe_family_mito,
     transmission_rows,
 )
+from genetics_viz.utils.mito_curation import family_curation, parse_review_link
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["probe_family_mito", "render_mt_tab"]
 
+REVIEW_ACTION = "review_mt"
+
 TRANSMISSION_COLUMNS: List[Dict[str, Any]] = [
+    # Not "": the table falls back to the id for an empty header.
+    {"id": "review", "header": " ", "cellType": "action", "actionName": REVIEW_ACTION,
+     "actionIcon": "rate_review", "actionColor": "#1976d2",
+     "actionTooltip": "Reads on chrM, validation and diagnostic", "sortable": False},
     {"id": "variant", "header": "Variant", "sortable": True, "sortField": "_pos",
-     "sorting": "numerical"},
-    {"id": "gene", "header": "Gene", "sortable": True},
+     "sorting": "numerical", "filter": {"type": "text", "size": 9}},
+    {"id": "gene", "header": "Gene", "sortable": True,
+     "filter": {"type": "text", "size": 7}},
     {"id": "locus_class", "header": "Class", "sortable": True},
     {"id": "region", "header": "Region", "sortable": True},
     {"id": "sample", "header": "Sample", "sortable": True},
@@ -53,14 +69,36 @@ TRANSMISSION_COLUMNS: List[Dict[str, Any]] = [
     {"id": "floor", "header": "Floor"},
     {"id": "flags", "header": "Flags", "cellType": "badge_list"},
     {"id": "gatk_filter", "header": "Filter"},
+    {"id": "validation", "header": "Validation", "cellType": "badge_list",
+     "sortable": True},
+    {"id": "diagnostic", "header": "Diagnostic", "cellType": "badge_list",
+     "sortable": True},
     {"id": "status", "header": "Sample status"},
     {"id": "note", "header": "Greyed", "maxWidth": 220},
 ]  # fmt: skip
 
+
+def table_columns(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The columns, a multiselect in the header of each category column."""
+    out = []
+    for column in TRANSMISSION_COLUMNS:
+        if column["id"] in FAMILY_FILTER_FIELDS:
+            column = {
+                **column,
+                "filter": {
+                    "type": "multiselect",
+                    "options": filter_options(rows, column["id"]),
+                    "placeholder": "All",
+                },
+            }
+        out.append(column)
+    return out
+
+
 _EXPORT_COLUMNS = [
     "variant", "gene", "locus_class", "region", "sample", "status", "tier",
     "level", "reads", "mother_level", "shift", "transmission", "father_level",
-    "floor", "gatk_filter", "note",
+    "floor", "gatk_filter", "validation", "diagnostic", "note",
 ]  # fmt: skip
 
 
@@ -120,22 +158,77 @@ def render_mt_tab(
     selected_members: Dict[str, List[str]],
     data_table_refreshers: List[Callable[[], None]],
     cohort: Any = None,
+    review: Optional[str] = None,
+    on_saved: Optional[Callable[[], None]] = None,
 ) -> None:
     """Render the MT tab: it follows the member selection.
 
     ``cohort`` gives the params' ``mito_label``; without it (the standalone
-    family page) the newest label is read.
+    family page) the newest label is read. ``review`` is a link's
+    ``mtv=<sample>:<pos>:<ref>:<alt>``, opened once the tables are in;
+    ``on_saved`` runs after a review saved something (the page's Diagnostics
+    panel).
     """
     curator = can_write()
-    state: Dict[str, Any] = {"data": None, "loading": True, "show_low": False}
+    state: Dict[str, Any] = {
+        "data": None,
+        "loading": True,
+        "show_low": False,
+        "filters": {k: list(v) for k, v in DEFAULT_FAMILY_FILTERS.items()},
+        "curation": ({}, {}),
+        "table": None,
+    }
 
-    def shown() -> List[Dict[str, Any]]:
+    def all_rows() -> List[Dict[str, Any]]:
         data: Optional[MitoFamily] = state["data"]
         if data is None:
             return []
+        validations, verdicts = state["curation"]
         return transmission_rows(
-            data.transmission, selected_members["value"], state["show_low"]
+            data.transmission,
+            selected_members["value"],
+            state["show_low"],
+            validations=validations,
+            diagnostics=verdicts,
         )
+
+    def shown() -> List[Dict[str, Any]]:
+        return apply_filters(all_rows(), state["filters"])
+
+    # The review dialog hangs here, outside the refreshable sections.
+    review_anchor = ui.element("div")
+
+    def open_review(sample: str, pos: int, ref: str, alt: str) -> None:
+        data: Optional[MitoFamily] = state["data"]
+        if data is None:
+            return
+        show_mt_dialog(
+            review_anchor,
+            store.data_dir,
+            family_id,
+            data,
+            sample,
+            pos,
+            ref,
+            alt,
+            on_saved=after_save,
+        )
+
+    def after_save() -> None:
+        state["curation"] = family_curation(store.data_dir, family_id)
+        body.refresh()
+        if on_saved is not None:
+            on_saved()
+
+    def on_row_action(e: Dict[str, Any]) -> None:
+        row = e.get("row") or {}
+        if e.get("action") != REVIEW_ACTION or not row.get("sample"):
+            return
+        try:
+            pos = int(row.get("_pos"))
+        except (TypeError, ValueError):
+            return
+        open_review(row["sample"], pos, row.get("_ref") or "", row.get("_alt") or "")
 
     def build_export() -> str:
         return rows_to_tsv(shown(), _EXPORT_COLUMNS)
@@ -199,18 +292,40 @@ def render_mt_tab(
                     "text-gray-500 italic"
                 )
                 return
-            rows = shown()
-            if not rows:
+            every = all_rows()
+            if not every:
                 ui.label("No allele among the selected members.").classes(
                     "text-gray-500 italic text-sm"
                 )
                 return
+            rows = apply_filters(every, state["filters"])
+            count = ui.label("").classes("text-xs text-gray-600").mark("mt-count")
+
+            def show_count(n: int) -> None:
+                count.text = (
+                    f"{n} of {len(every)} rows"
+                    + (" (header filters: coding region, PASS or not called by default)"
+                       if state["filters"] == DEFAULT_FAMILY_FILTERS else "")
+                )  # fmt: skip
+
+            show_count(len(rows))
+
+            def on_filter(e: Dict[str, Any]) -> None:
+                state["filters"] = dict(e.get("filters") or {})
+                kept = apply_filters(every, state["filters"])
+                if state["table"] is not None:
+                    state["table"].update_data(kept)
+                show_count(len(kept))
+
             with ui.element("div").classes("w-full").mark("mt-transmission"):
-                DataTable(
-                    columns=TRANSMISSION_COLUMNS,
+                state["table"] = DataTable(
+                    columns=table_columns(every),
                     rows=rows,
                     row_key="key",
                     pagination={"rowsPerPage": 25},
+                    on_filter=on_filter,
+                    on_row_action=on_row_action,
+                    initial_filters=state["filters"],
                 )
             ui.label(
                 "One row per allele and member. Mother and Shift are the mother's"
@@ -233,15 +348,21 @@ def render_mt_tab(
             data = await asyncio.to_thread(
                 load_family_mito, store.data_dir, family_id, cohort
             )
+            curation = await asyncio.to_thread(
+                family_curation, store.data_dir, family_id
+            )
         except Exception:
             logger.warning(
                 "Failed to read the mito tables of %s", family_id, exc_info=True
             )
-            data = None
-        state.update(data=data, loading=False)
+            data, curation = None, ({}, {})
+        state.update(data=data, loading=False, curation=curation)
         state["label"] = data.label if data is not None else None
         provenance.text = f"mito step · {data.label}" if data is not None else ""
         refresh()
+        linked = parse_review_link(review)
+        if data is not None and linked is not None:
+            open_review(*linked)
 
     data_table_refreshers.append(refresh)
     ui.timer(0.05, load, once=True)

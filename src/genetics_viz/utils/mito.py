@@ -490,18 +490,39 @@ def _badge(info: Dict[str, str], tooltip: str = "") -> List[Dict[str, str]]:
     return [badge]
 
 
+#: The Filter cell of a member with no call (its level read from the counts).
+NOT_CALLED = "not called"
+#: The value a header filter matches for an empty cell.
+NONE_VALUE = "(none)"
+
+
+def filter_category(row: Dict[str, Any]) -> str:
+    """``PASS``, Mutect2's filter, or ``not called`` (no call of its own)."""
+    if row.get("called") == "no" or not row.get("gatk_filter"):
+        return NOT_CALLED
+    return str(row["gatk_filter"])
+
+
 def transmission_rows(
     rows: Iterable[Dict[str, Any]],
     members: Optional[Iterable[str]] = None,
     show_low: bool = False,
+    validations: Optional[Dict[Tuple[str, str], Dict[str, str]]] = None,
+    diagnostics: Optional[Dict[Tuple[str, str], str]] = None,
 ) -> List[Dict[str, Any]]:
     """The family transmission table's rows, one per allele and member.
 
     ``members`` keeps those samples only (the page's selection). With
     ``show_low`` off, rows of the ``LOW`` tier are left out, and so is an
     allele left with no ``HOM`` or ``HET`` row: one seen only at an
-    uncalibrated level.
+    uncalibrated level. ``validations`` (``(sample, key) -> standing row``)
+    and ``diagnostics`` (``(sample, key) -> verdict``) add the curation, keyed
+    ``chrM:<pos>:<ref>:<alt>``.
     """
+    from .mito_curation import diagnostic_badge, mt_key, validation_badge
+
+    validations = validations or {}
+    diagnostics = diagnostics or {}
     wanted = set(members) if members is not None else None
     rows = [r for r in rows if wanted is None or r.get("sample") in wanted]
     if not show_low:
@@ -517,11 +538,18 @@ def transmission_rows(
         shift = _float(r.get("shift"))
         tier = tier_info(r.get("tier"))
         trans = transmission_info(r.get("transmission"))
+        key = mt_key(r.get("pos"), r.get("ref"), r.get("alt"))
+        validation = validations.get((r.get("sample") or "", key))
+        verdict = diagnostics.get((r.get("sample") or "", key), "")
+        badges = flag_badges(r.get("flags"), r.get("transmission_flags"))
         out.append(
             {
                 "key": f"{r.get('sample')}|{_allele(r)}",
                 "variant": variant_name(r),
                 "_pos": r.get("pos") or 0,
+                "_ref": r.get("ref") or "",
+                "_alt": r.get("alt") or "",
+                "_mt_key": key,
                 "region": r.get("region") or "",
                 "gene": r.get("gene") or "",
                 "locus_class": r.get("locus_class") or "",
@@ -538,16 +566,21 @@ def transmission_rows(
                 "_shift": shift,
                 "transmission": trans["label"] if r.get("transmission") else "",
                 "transmission_badges": _badge(trans) if r.get("transmission") else [],
+                "_transmission": r.get("transmission") or "",
                 "father_level": percent(r.get("father_level")),
                 "floor": percent(r.get("numt_floor")),
                 "flags": "",
-                "flags_badges": flag_badges(
-                    r.get("flags"), r.get("transmission_flags")
-                ),
-                "gatk_filter": r.get("gatk_filter") or "",
+                "flags_badges": badges,
+                "_flag_labels": [b["label"] for b in badges],
+                "gatk_filter": filter_category(r),
                 "status": status_info(r.get("sample_status"))["label"]
                 if r.get("sample_status") not in (None, "OK")
                 else "",
+                "_status_code": r.get("sample_status") or "",
+                "validation": (validation or {}).get("Validation", ""),
+                "validation_badges": validation_badge(validation),
+                "diagnostic": verdict,
+                "diagnostic_badges": diagnostic_badge(verdict),
                 "note": "; ".join(reasons),
                 "_muted": bool(reasons),
             }
@@ -798,3 +831,138 @@ def status_counts(samples: Iterable[Dict[str, Any]]) -> Dict[str, int]:
             key=lambda kv: (order.index(kv[0]) if kv[0] in order else 99, kv[0]),
         )
     )
+
+
+# ---------------------------------------------------------------------------
+# Header filters of the family table
+# ---------------------------------------------------------------------------
+
+#: Columns with a multiselect in the family table's header, and the row field
+#: each matches (a list field matches when any of its values is chosen).
+FAMILY_FILTER_FIELDS: Dict[str, str] = {
+    "sample": "sample",
+    "locus_class": "locus_class",
+    "region": "region",
+    "tier": "tier",
+    "transmission": "transmission",
+    "flags": "_flag_labels",
+    "gatk_filter": "gatk_filter",
+    "validation": "validation",
+}
+#: Text filters: a case-insensitive substring of the cell.
+FAMILY_TEXT_FILTERS = ("variant", "gene")
+#: The family table opens on the coding region and the calls Mutect2 passed
+#: (and members with no call, whose levels give the mother's side).
+DEFAULT_FAMILY_FILTERS: Dict[str, List[str]] = {
+    "region": ["coding"],
+    "gatk_filter": ["PASS", NOT_CALLED],
+}
+
+
+def _cell_values(row: Dict[str, Any], field: str) -> List[str]:
+    value = row.get(field)
+    if isinstance(value, list):
+        return [str(v) for v in value] or [NONE_VALUE]
+    return [str(value)] if value not in (None, "") else [NONE_VALUE]
+
+
+def filter_options(rows: Iterable[Dict[str, Any]], column: str) -> List[str]:
+    """The values a multiselect offers: those in ``rows``, sorted, none last."""
+    field = FAMILY_FILTER_FIELDS[column]
+    values = {v for r in rows for v in _cell_values(r, field)}
+    return sorted(values - {NONE_VALUE}) + (
+        [NONE_VALUE] if NONE_VALUE in values else []
+    )
+
+
+def apply_filters(
+    rows: Iterable[Dict[str, Any]], filters: Dict[str, Any]
+) -> List[Dict[str, Any]]:
+    """The rows the header filters keep; an empty filter keeps everything."""
+    out = list(rows)
+    for column, value in (filters or {}).items():
+        if value in (None, "", []):
+            continue
+        if column in FAMILY_FILTER_FIELDS and isinstance(value, list):
+            wanted = set(value)
+            field = FAMILY_FILTER_FIELDS[column]
+            out = [r for r in out if wanted & set(_cell_values(r, field))]
+        elif column in FAMILY_TEXT_FILTERS:
+            text = str(value).strip().lower()
+            out = [r for r in out if text in str(r.get(column) or "").lower()]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The cohort's de novo heteroplasmies
+# ---------------------------------------------------------------------------
+
+
+def load_cohort_transmission(
+    data_dir: Path, cohort: Any, label: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """Every family's transmission rows of the cohort (one label). Blocking.
+
+    There is no cohort transmission table: each family's is read, and cached
+    on its stat as the others.
+    """
+    wanted = label or params_label(cohort)
+    out: List[Dict[str, Any]] = []
+    for fid in sorted(getattr(cohort, "families", {}) or {}):
+        labels = find_family_labels(data_dir, fid)
+        chosen = pick_label(labels, wanted)
+        if chosen is None:
+            continue
+        path = mito_path(family_mito_dir(data_dir, fid), fid, chosen, "transmission")
+        out.extend(read_rows(path, "transmission"))
+    return out
+
+
+#: Classes the cohort table lists; ``uncertain`` behind its switch.
+DENOVO_CLASSES = ("de_novo",)
+UNCERTAIN_CLASS = "uncertain"
+
+
+def cohort_denovo_rows(
+    rows: Iterable[Dict[str, Any]],
+    keys: Optional[Set[Tuple[str, str]]],
+    cohort_name: str,
+    show_low: bool = False,
+    include_uncertain: bool = False,
+    validations: Optional[Dict[Tuple[str, str, str], Dict[str, str]]] = None,
+    diagnostics: Optional[Dict[Tuple[str, str, str], str]] = None,
+) -> List[Dict[str, Any]]:
+    """The children's ``de_novo`` rows across the cohort (``uncertain`` too).
+
+    ``keys`` keeps ``(family_id, sample)`` of the individuals filter.
+    ``validations`` and ``diagnostics`` are keyed ``(family, sample, key)``.
+    """
+    from .mito_curation import review_link
+
+    classes = set(DENOVO_CLASSES) | ({UNCERTAIN_CLASS} if include_uncertain else set())
+    by_fid_v: Dict[str, Dict[Tuple[str, str], Dict[str, str]]] = {}
+    for (f, s, k), v in (validations or {}).items():
+        by_fid_v.setdefault(f, {})[(s, k)] = v
+    by_fid_d: Dict[str, Dict[Tuple[str, str], str]] = {}
+    for (f, s, k), d in (diagnostics or {}).items():
+        by_fid_d.setdefault(f, {})[(s, k)] = d
+    out = []
+    for r in rows:
+        if r.get("transmission") not in classes:
+            continue
+        fid, sample = r.get("family_id") or "", r.get("sample") or ""
+        if keys is not None and (fid, sample) not in keys:
+            continue
+        if is_hidden_tier(r.get("tier"), show_low):
+            continue
+        (row,) = transmission_rows(
+            [r], show_low=True, validations=by_fid_v.get(fid),
+            diagnostics=by_fid_d.get(fid),
+        )  # fmt: skip
+        row["key"] = f"{fid}|{row['key']}"
+        row["FID"] = fid
+        link = review_link(sample, r.get("pos"), r.get("ref"), r.get("alt"))
+        row["_href"] = f"/cohort/{cohort_name}/family/{fid}?tab=mt&mtv={link}"
+        out.append(row)
+    out.sort(key=lambda r: (r["_pos"], r["variant"], r["FID"], r["sample"]))
+    return out

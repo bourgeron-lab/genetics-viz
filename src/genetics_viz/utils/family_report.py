@@ -63,6 +63,7 @@ from .cytobands import get_cytoband_range
 from . import acmg
 from .diagnostic_badges import CONFLICTING, verdict_label
 from .diagnostic_labels import describe_aneuploidy, describe_str, describe_upd
+from .mito_curation import describe as describe_mt
 from .diagnostic_snapshot import has_snapshot
 from .export import person
 from .pedigree_labels import PHENO_COLORS, normalize_pheno, normalize_sex
@@ -1163,6 +1164,8 @@ def _diagnostics(
             )
         elif source == "upd":
             finding = f"UPD {describe_upd(data_dir, family_id, e)[0]}"
+        elif source == "mt":
+            finding = f"mtDNA {describe_mt(e)}"
         elif source == "aneuploidy":
             finding = f"Aneuploidy {describe_aneuploidy(data_dir, family_id, e)[0]}"
         elif source == "sv":

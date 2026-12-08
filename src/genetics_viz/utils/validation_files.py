@@ -16,6 +16,8 @@ VALIDATION_KINDS: List[Tuple[str, str]] = [
     ("UPD", "upds.tsv"),
     # Whole-chromosome events (WisecondorX, the Sample QC karyotype).
     ("Aneuploidy", "aneuploidies.tsv"),
+    # mtDNA variants (ghfc-ngs mito step), keyed chrM:<pos>:<ref>:<alt>.
+    ("MT", "mito.tsv"),
     # Vedette SV calls (svs/vedette/): keyed as SVs, kept apart for the
     # caller's development, with its version.
     ("Vedette", "vedette.tsv"),
@@ -30,12 +32,13 @@ TYPE_COLORS: Dict[str, str] = {
     "STR": "#0d9488",
     "UPD": "#5d4037",
     "Aneuploidy": "#be185d",
+    "MT": "#00897b",
     "Vedette": "#c2410c",
 }
 
 
 def validation_path(data_dir: Path, vtype: str) -> Path:
-    """``<data_dir>/validations/<file>`` for a type label (``SNV``, ``SV``, ``STR``, ``UPD``, ``Aneuploidy``, ``Vedette``)."""
+    """``<data_dir>/validations/<file>`` for a type label (``SNV``, ``SV``, ``STR``, ``UPD``, ``Aneuploidy``, ``MT``, ``Vedette``)."""
     name = dict(VALIDATION_KINDS)[vtype]
     return data_dir / "validations" / name
 

@@ -702,6 +702,8 @@ async def standalone_family_page(family_id: str, request: Request) -> None:
                                 selected_members=selected_members,
                                 data_table_refreshers=data_table_refreshers,
                                 cohort=None,
+                                review=link.get("mtv"),
+                                on_saved=on_acks_changed,
                             )
                         else:
                             with ui.column().classes(

@@ -30,7 +30,15 @@ def _save(data_dir, **kw):
 
 
 def test_kinds_include_str_and_upd(tmp_path):
-    assert VALIDATION_TYPES == ["SNV", "SV", "STR", "UPD", "Aneuploidy", "Vedette"]
+    assert VALIDATION_TYPES == [
+        "SNV",
+        "SV",
+        "STR",
+        "UPD",
+        "Aneuploidy",
+        "MT",
+        "Vedette",
+    ]
     assert validation_path(tmp_path, "STR") == tmp_path / "validations" / "strs.tsv"
 
 
