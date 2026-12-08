@@ -278,6 +278,15 @@
     background-color: #bbdefb !important;
 }
 
+/* A row the page greys (``_muted``): a filtered call, an artefact site. */
+.dt-row-muted td {
+    color: #9e9e9e;
+}
+
+.dt-row-muted td .dt-badge {
+    opacity: 0.55;
+}
+
 .dt-empty {
     text-align: center;
     color: #9e9e9e;

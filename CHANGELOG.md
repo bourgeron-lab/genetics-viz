@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **MT tab** (ghfc-ngs `mito` step, mtDNA), on the family pages and the cohort page, under Variants.
+  - **Family pages**: one card per selected member (status, mtCN and NUMT floor, haplogroup, chrM depth, contamination, the maternal-lineage check), a line saying whether the maternal line is consistent, and the transmission table: one row per allele and member, the child's level beside the mother's, the shift, the transmission class and the father's level.
+  - **Cohort page**: the samples (statuses, mtCN, haplogroups, counts by tier; they follow the individuals filter), the sites with filters (gene or position, region, class, heteroplasmic only, hide greyed) and the learned artefact sites.
+  - **The LOW tier (1–5%) is hidden** until "Show LOW tier" is on: it is not calibrated yet. Calls Mutect2 filtered, artefact and NUMT-like sites, and every heteroplasmy of a cell line, contaminated or hypermutated sample are greyed, with the reason. Nothing is worded as pathogenic or reportable.
+  - Readers see a maternal mismatch as "Pedigree relationship inconsistent", as in Sample QC.
+
 ## [0.50.0] - 2026-12-05
 
 ### Added

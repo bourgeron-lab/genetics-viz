@@ -166,12 +166,15 @@ async def _open_upd_tab(user, monkeypatch, username="curator"):
     return tables
 
 
-async def test_upd_tab_closes_the_variants_group(user, monkeypatch, data_dir):
+async def test_upd_tab_follows_str_mt_closes_the_variants_group(
+    user, monkeypatch, data_dir
+):
     datagen.add_upd_calls(data_dir)
     await _open_family(user, monkeypatch, "curator")
     labels = _tab_labels(user)
     assert labels[labels.index("STR") + 1] == "UPD"
-    assert labels[labels.index("UPD") + 1] == "Ancestry"
+    assert labels[labels.index("UPD") + 1] == "MT"
+    assert labels[labels.index("MT") + 1] == "Ancestry"
     # S2's medium and S3's high event wait for a curator.
     assert await badge_text(user, "upd-tab-count") == "2"
 

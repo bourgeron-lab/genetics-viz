@@ -1,0 +1,117 @@
+"""The MT tabs (ghfc-ngs mito step) on the family and cohort pages."""
+
+import asyncio
+
+import datagen
+import pytest
+from nicegui import ui
+from ui_helpers import capture_tables, login, open_tab
+
+
+async def _latest(tables, column, after=0):
+    """The newest table with ``column`` built after the first ``after`` tables."""
+    for _ in range(100):
+        found = [t for t in tables[after:] if column in t["columns"]]
+        if found:
+            return found[-1]
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"no table with {column}")
+
+
+def _row(table, variant, sample=None):
+    return next(
+        r
+        for r in table["rows"]
+        if r["variant"] == variant and (sample is None or r["sample"] == sample)
+    )
+
+
+def _tab_disabled(user, marker, label):
+    bar = user.find(marker=marker).elements.pop()
+    tab = next(
+        t
+        for t in bar.descendants()
+        if isinstance(t, ui.tab) and t.props["name"] == label
+    )
+    return "disable" in tab.props
+
+
+@pytest.mark.parametrize("path", ["/cohort/DEMO/family/1001", "/family/1001"])
+async def test_family_mt_tab(user, monkeypatch, data_dir, path):
+    datagen.add_mito(data_dir)
+    await login(user, "curator")
+    tables = capture_tables(monkeypatch)
+    await user.open(path)
+    await user.should_see("Family: 1001", retries=10)
+    open_tab(user, "family-tabs", "MT")
+    await user.should_see("Maternal line consistent (H1c3)", retries=50)
+    await user.should_see(marker="mt-member-S1")
+    await user.should_see("Cell line")
+    await user.should_see("Haplogroup J1c2 (0.93)")
+
+    table = await _latest(tables, "transmission")
+    # LOW hidden by default; greying as the rules say.
+    assert not [r for r in table["rows"] if r["_tier"] == "LOW"]
+    assert _row(table, "m.4216T>C", "S1")["_muted"]
+    assert _row(table, "m.9477G>A", "S2")["_muted"]
+    assert _row(table, "m.12684G>A", "S3")["_muted"]
+    child = _row(table, "m.302A>AC", "S3")
+    assert (child["level"], child["mother_level"]) == ("45.0%", "30.0%")
+    assert not child["_muted"]
+
+    built = len(tables)
+    switch = user.find(marker="mt-show-low").elements.pop()
+    with user.client:
+        switch.set_value(True)
+    table = await _latest(tables, "transmission", built)
+    assert _row(table, "m.16129G>A", "S3")["_tier"] == "LOW"
+
+
+async def test_family_without_mito_has_the_tab_disabled(user, data_dir):
+    datagen.add_mito(data_dir)
+    await login(user, "reader")
+    await user.open("/cohort/DEMO/family/1002")
+    await user.should_see("Family: 1002", retries=10)
+    assert _tab_disabled(user, "family-tabs", "MT")
+
+
+async def test_cohort_mt_tab(user, monkeypatch, data_dir):
+    datagen.add_mito(data_dir)
+    await login(user, "curator")
+    tables = capture_tables(monkeypatch)
+    await user.open("/cohort/DEMO?tab=mt")
+    await user.should_see(marker="cohort-mt-statuses", retries=50)
+    await user.should_see("6 samples:")
+    await user.should_see("1 Hypermutated")
+
+    samples = await _latest(tables, "haplogroup")
+    assert "n_low" not in samples["columns"]
+    by_sample = {r["sample"]: r for r in samples["rows"]}
+    assert by_sample["S5"]["_muted"] and by_sample["S5"]["status"] == "Hypermutated"
+    assert by_sample["S2"]["haplogroup"] == "H1c3" and not by_sample["S2"]["_muted"]
+
+    sites = await _latest(tables, "max_het_level")
+    variants = {r["variant"] for r in sites["rows"]}
+    assert "m.16129G>A" not in variants and "low_ac" not in sites["columns"]
+    assert _row(sites, "m.8860A>G")["_muted"]
+    assert len((await _latest(tables, "numt_rho"))["rows"]) == 2
+
+    built = len(tables)
+    with user.client:
+        user.find(marker="cohort-mt-show-low").elements.pop().set_value(True)
+    sites = await _latest(tables, "max_het_level", built)
+    assert "low_ac" in sites["columns"]
+    assert "m.16129G>A" in {r["variant"] for r in sites["rows"]}
+
+    built = len(tables)
+    with user.client:
+        user.find(marker="cohort-mt-hide-greyed").elements.pop().set_value(True)
+    sites = await _latest(tables, "max_het_level", built)
+    assert sites["rows"] and not [r for r in sites["rows"] if r["_muted"]]
+
+
+async def test_cohort_without_mito_has_the_tab_disabled(user):
+    await login(user, "reader")
+    await user.open("/cohort/DEMO")
+    await user.should_see(marker="cohort-tabs", retries=10)
+    assert _tab_disabled(user, "cohort-tabs", "MT")
