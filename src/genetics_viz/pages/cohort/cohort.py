@@ -54,6 +54,10 @@ from genetics_viz.pages.cohort.components.cohort_str_tab import (
     probe_cohort_eh_data,
     render_cohort_str_tab,
 )
+from genetics_viz.pages.cohort.components.cohort_mt_tab import (
+    probe_cohort_mito,
+    render_cohort_mt_tab,
+)
 from genetics_viz.pages.cohort.components.cohort_upd_tab import (
     UPD_ANY,
     cohort_standing,
@@ -254,6 +258,12 @@ _TAB_GROUPS: List[Tuple[str, List[Tuple[str, str, str]]]] = [
             ),
             ("STR", "str", "Short tandem repeats"),
             ("UPD", "upd", "Uniparental disomy"),
+            (
+                "MT",
+                "mt",
+                "Mitochondrial DNA: QC statuses, haplogroups, sites and learned"
+                " artefacts (mito step)",
+            ),
         ],
     ),
     (
@@ -777,6 +787,7 @@ def cohort_page(cohort_name: str, request: Request) -> None:
             "Polygenic Scores": probe_cohort_pgs_data(cohort),
             "ROH": probe_cohort_roh_data(cohort),
             "UPD": probe_cohort_upd_data(cohort),
+            "MT": probe_cohort_mito(cohort),
             "STR": probe_cohort_eh_data(cohort),
             "De novo QC": probe_cohort_denovo(cohort),
             "SNVs/Indels": probe_cohort_snvs(cohort),
@@ -1339,6 +1350,7 @@ def cohort_page(cohort_name: str, request: Request) -> None:
                     ),
                     ("ROH", render_cohort_roh_tab, "ROH", "runs of homozygosity"),
                     ("UPD", render_cohort_upd_tab, "UPD", "uniparental disomy"),
+                    ("MT", render_cohort_mt_tab, "mtDNA", "mtDNA"),
                     ("De novo QC", render_cohort_denovo_tab, "de novo", "de novo QC"),
                     (
                         "SNVs/Indels",

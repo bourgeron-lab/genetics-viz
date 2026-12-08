@@ -49,6 +49,7 @@ async def test_one_row_of_grouped_tabs_without_icons(user, monkeypatch):
         "SVs",
         "STR",
         "UPD",
+        "MT",
         "Ancestry",
         "ROH",
         "Polygenic Scores",

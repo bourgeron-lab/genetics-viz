@@ -56,6 +56,10 @@ from genetics_viz.pages.cohort.components.sample_qc_tab import (
     render_sample_qc_tab,
 )
 from genetics_viz.utils.genome_qc import probe_family_gqc
+from genetics_viz.pages.cohort.components.mt_tab import (
+    probe_family_mito,
+    render_mt_tab,
+)
 from genetics_viz.pages.cohort.components.str_tab import probe_eh_data, render_str_tab
 from genetics_viz.pages.cohort.components.upd_tab import render_upd_tab
 from genetics_viz.pages.cohort.components.svs_tab import probe_svs_data, render_svs_tab
@@ -441,6 +445,7 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
             has_pgs = probe_pgs_data(store.data_dir, family_id)
             has_roh = probe_roh_data(store.data_dir, family_id)
             has_str = probe_eh_data(store.data_dir, family_id)
+            has_mt = probe_family_mito(store.data_dir, family_id)
             # Sample QC, or genome QC alone (the tab then shows what applies).
             has_qc = probe_qc_data(store.data_dir, family_id) or probe_family_gqc(
                 store.data_dir, family_id, cohort
@@ -454,6 +459,7 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
             pgs_state = {"loaded": False}
             roh_state = {"loaded": False}
             str_state = {"loaded": False}
+            mt_state = {"loaded": False}
             qc_state = {"loaded": False}
             upd_state = {"loaded": False}
             # The UPD tab's review opener, once it is drawn; a review asked for
@@ -468,6 +474,7 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
                 "roh": has_roh,
                 "upd": has_upd,
                 "str": has_str,
+                "mt": has_mt,
                 "qc": has_qc,
             }
 
@@ -480,6 +487,7 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
             roh_tab = tab_by_slug["roh"]
             upd_tab = tab_by_slug["upd"]
             str_tab = tab_by_slug["str"]
+            mt_tab = tab_by_slug["mt"]
             qc_tab = tab_by_slug["qc"]
 
             # Counts of what waits for a curator, drawn on the tabs once in
@@ -756,6 +764,37 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
 
                     str_content()
 
+                # Mitochondrial DNA tab panel
+                with ui.tab_panel(mt_tab).classes(
+                    "border border-gray-300 rounded-lg p-4"
+                ):
+
+                    @ui.refreshable
+                    def mt_content():
+                        if not has_mt:
+                            ui.label("No mtDNA data available").classes(
+                                "text-gray-500 italic"
+                            )
+                        elif mt_state["loaded"]:
+                            render_mt_tab(
+                                store=store,
+                                family_id=family_id,
+                                cohort_name=cohort_name,
+                                selected_members=selected_members,
+                                data_table_refreshers=data_table_refreshers,
+                                cohort=cohort,
+                            )
+                        else:
+                            with ui.column().classes(
+                                "w-full items-center justify-center py-16"
+                            ):
+                                ui.spinner(size="xl", color="blue")
+                                ui.label("Loading mtDNA...").classes(
+                                    "text-lg text-gray-600 mt-4"
+                                )
+
+                    mt_content()
+
                 # Sample QC tab panel
                 with ui.tab_panel(qc_tab).classes(
                     "border border-gray-300 rounded-lg p-4"
@@ -799,6 +838,7 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
                 "ROH": (has_roh, roh_state, roh_content),
                 "UPD": (has_upd, upd_state, upd_content),
                 "STR": (has_str, str_state, str_content),
+                "MT": (has_mt, mt_state, mt_content),
                 "Sample QC": (has_qc, qc_state, qc_content),
             }
 

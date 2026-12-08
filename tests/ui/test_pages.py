@@ -82,7 +82,7 @@ async def test_family_tabs_are_grouped_without_icons(user, path):
     assert "no-caps" in bar.props
     tabs = [t for t in bar.descendants() if isinstance(t, ui.tab)]
     assert [t.props["name"] for t in tabs] == [
-        "Sample QC", "SNVs/Indels", "SVs", "STR", "UPD", "Ancestry", "ROH",
+        "Sample QC", "SNVs/Indels", "SVs", "STR", "UPD", "MT", "Ancestry", "ROH",
         "Polygenic Scores",
     ]  # fmt: skip
     captions = [

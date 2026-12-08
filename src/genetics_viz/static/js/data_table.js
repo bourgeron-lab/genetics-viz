@@ -596,6 +596,8 @@ class DataTable {
 
             tr.className = ri % 2 === 0 ? 'dt-row-even' : 'dt-row-odd';
             if (isSelected) tr.className += ' dt-row-selected';
+            // A row the page greys (a filtered call, an artefact site).
+            if (row.original._muted) tr.className += ' dt-row-muted';
 
             if (this.selection) {
                 var self = this;

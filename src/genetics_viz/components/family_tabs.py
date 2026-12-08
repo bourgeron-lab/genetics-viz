@@ -37,6 +37,11 @@ FAMILY_TAB_GROUPS: List[Tuple[str, List[Tuple[str, str, str]]]] = [
             ("svs", "SVs", "Structural variants: WisecondorX and Vedette calls"),
             ("str", "STR", "Short tandem repeats"),
             ("upd", "UPD", "Uniparental disomy"),
+            (
+                "mt",
+                "MT",
+                "Mitochondrial DNA: heteroplasmy, haplogroup, transmission (mito step)",
+            ),
         ],
     ),
     (
