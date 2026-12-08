@@ -295,7 +295,7 @@ def render_cohort_mt_tab(
                     value=state["hide_greyed"],
                     on_change=on_switch("hide_greyed"),
                 ).props("dense").tooltip(
-                    "Sites on the learned artefact list or NUMT-like"
+                    "Sites on the learned artefact list, NUMT-like or with low read support"
                 ).mark("cohort-mt-hide-greyed")
 
         site_controls()
@@ -315,7 +315,8 @@ def render_cohort_mt_tab(
                 )
             ui.label(
                 "AC/AN over the cohort's samples; Founders over its founders. Greyed:"
-                " artefact or NUMT-like sites. Nothing here is a classification."
+                " artefact, NUMT-like or low-support sites. Nothing here is a"
+                " classification."
             ).classes("text-xs text-gray-500")
 
         sites_body()
