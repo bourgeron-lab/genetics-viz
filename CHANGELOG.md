@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-08
+
 ### Added
 - **MT tab** (ghfc-ngs `mito` step, mtDNA), on the family pages and the cohort page, under Variants.
   - **Family pages**: one card per selected member (status, mtCN and NUMT floor, haplogroup, chrM depth, contamination, the maternal-lineage check), a line saying whether the maternal line is consistent, and the transmission table: one row per allele and member, the child's level beside the mother's, the shift, the transmission class and the father's level.
