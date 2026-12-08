@@ -8,6 +8,15 @@ from nicegui import ui
 from ui_helpers import capture_tables, login, open_tab
 
 
+@pytest.fixture
+def data_dir(tmp_path):
+    """The synthetic data with the mito tables, before the app boots: family
+    MTQ is added to DEMO's pedigree, which the app reads at start."""
+    data = datagen.build_data_dir(tmp_path)
+    datagen.add_mito(data)
+    return data
+
+
 async def _latest(tables, column, after=0):
     """The newest table with ``column`` built after the first ``after`` tables."""
     for _ in range(100):
@@ -38,7 +47,6 @@ def _tab_disabled(user, marker, label):
 
 @pytest.mark.parametrize("path", ["/cohort/DEMO/family/1001", "/family/1001"])
 async def test_family_mt_tab(user, monkeypatch, data_dir, path):
-    datagen.add_mito(data_dir)
     await login(user, "curator")
     tables = capture_tables(monkeypatch)
     await user.open(path)
@@ -67,8 +75,24 @@ async def test_family_mt_tab(user, monkeypatch, data_dir, path):
     assert _row(table, "m.16129G>A", "S3")["_tier"] == "LOW"
 
 
+async def test_uncertain_classes_greyed_on_the_family_tab(user, monkeypatch, data_dir):
+    """ghfc-ngs#103: doubtful_call, sample_not_ok and mother_not_ok grey a row."""
+    await login(user, "curator")
+    tables = capture_tables(monkeypatch)
+    await user.open("/cohort/DEMO/family/MTQ")
+    await user.should_see("Family: MTQ", retries=10)
+    open_tab(user, "family-tabs", "MT")
+    await user.should_see(marker="mt-member-MQ4", retries=50)
+    await user.should_see("Low depth")
+    table = await _latest(tables, "transmission")
+    for sample in ("MQ3", "MQ4"):
+        row = _row(table, "m.13708G>A", sample)
+        assert row["transmission"] == "uncertain" and row["_muted"]
+    labels = {b["label"] for b in _row(table, "m.13708G>A", "MQ4")["flags_badges"]}
+    assert labels == {"sample not OK", "mother not OK"}
+
+
 async def test_family_without_mito_has_the_tab_disabled(user, data_dir):
-    datagen.add_mito(data_dir)
     await login(user, "reader")
     await user.open("/cohort/DEMO/family/1002")
     await user.should_see("Family: 1002", retries=10)
@@ -76,12 +100,11 @@ async def test_family_without_mito_has_the_tab_disabled(user, data_dir):
 
 
 async def test_cohort_mt_tab(user, monkeypatch, data_dir):
-    datagen.add_mito(data_dir)
     await login(user, "curator")
     tables = capture_tables(monkeypatch)
     await user.open("/cohort/DEMO?tab=mt")
     await user.should_see(marker="cohort-mt-statuses", retries=50)
-    await user.should_see("6 samples:")
+    await user.should_see("10 samples:")
     await user.should_see("1 Hypermutated")
 
     samples = await _latest(tables, "haplogroup")
@@ -112,6 +135,6 @@ async def test_cohort_mt_tab(user, monkeypatch, data_dir):
 
 async def test_cohort_without_mito_has_the_tab_disabled(user):
     await login(user, "reader")
-    await user.open("/cohort/DEMO")
+    await user.open("/cohort/NOHEAD")
     await user.should_see(marker="cohort-tabs", retries=10)
     assert _tab_disabled(user, "cohort-tabs", "MT")

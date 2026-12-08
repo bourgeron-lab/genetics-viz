@@ -2679,7 +2679,9 @@ MITO_ARTEFACT_COLUMNS = [
 
 #: Per sample: chrM depth, nuclear depth, mtCN, haplogroup (quality),
 #: contamination, status. S1 (1001's father) is a cell line, S4 contaminated,
-#: S5 hypermutated, S6 of low copy number. Invented values throughout.
+#: S5 hypermutated, S6 of low copy number. Family MTQ (added to DEMO's
+#: pedigree by ``add_mito``) has a cell-line mother (MQ2) and a low-depth
+#: child (MQ4). Invented values and IDs throughout.
 MITO_SAMPLES = {
     "S1": (6200.0, 30.0, 413.3, "J1c2", 0.93, ".", "CELL_LINE", "EBV"),
     "S2": (2700.0, 30.0, 180.0, "H1c3", 0.96, ".", "OK", "."),
@@ -2687,7 +2689,20 @@ MITO_SAMPLES = {
     "S4": (2400.0, 30.0, 160.0, "U5a1", 0.88, "0.042", "CONTAMINATED", "haplocheck"),
     "S5": (3150.0, 30.0, 210.0, "K1a", 0.91, ".", "HYPERMUTATED", "n_het"),
     "S6": (825.0, 30.0, 55.0, "T2b", 0.90, ".", "LOW_MTCN", "mtcn"),
+    "MQ1": (2550.0, 30.0, 170.0, "W3a", 0.92, ".", "OK", "."),
+    "MQ2": (7800.0, 30.0, 520.0, "X2b", 0.94, ".", "CELL_LINE", "EBV"),
+    "MQ3": (2700.0, 30.0, 180.0, "X2b", 0.94, ".", "OK", "."),
+    "MQ4": (290.0, 30.0, 19.3, "X2b", 0.89, ".", "LOW_DEPTH", "depth"),
 }
+
+#: The quartet MTQ, appended to DEMO's pedigree: MQ1 father, MQ2 mother,
+#: MQ3 and MQ4 their children.
+MITO_QUARTET = [
+    ("MTQ", "MQ1", "0", "0", "1", "1"),
+    ("MTQ", "MQ2", "0", "0", "2", "1"),
+    ("MTQ", "MQ3", "MQ1", "MQ2", "2", "2"),
+    ("MTQ", "MQ4", "MQ1", "MQ2", "1", "1"),
+]
 
 #: The site columns: pos, ref, alt, type, region, gene, locus_class.
 MITO_LOCI = {
@@ -2700,71 +2715,104 @@ MITO_LOCI = {
     16129: ("G", "A", "snv", "control", ".", "control"),
     750: ("A", "G", "snv", "coding", "MT-RNR1", "rRNA"),
     8860: ("A", "G", "snv", "coding", "MT-ATP6", "protein"),
+    9150: ("A", "G", "snv", "coding", "MT-ATP6", "protein"),
+    13708: ("G", "A", "snv", "coding", "MT-ND5", "protein"),
+    15326: ("A", "G", "snv", "coding", "MT-CYB", "protein"),
 }
 
-#: 1001's transmission table: (pos, sample, called, tier, level, filter,
-#: flags, transmission, transmission_flags). S1 father, S2 mother, S3 child.
+#: The transmission tables, both families: (pos, sample, called, tier, level,
+#: filter, flags, transmission, transmission_flags). As ghfc-ngs#103 rules:
+#: a would-be de novo or lost is ``uncertain`` with ``doubtful_call``
+#: (filtered or flagged call), ``sample_not_ok`` or ``mother_not_ok``;
+#: ``father_carrier`` marks a child's heteroplasmy the mother lacks and the
+#: father carries at 1% or more.
 MITO_TRANSMISSION = [
-    # A homoplasmy all three carry: the child's inherited from the mother.
+    # 1001: a homoplasmy all three carry, inherited from the mother.
     (263, "S1", "yes", "HOM", 0.998, "PASS", ".", ".", "."),
     (263, "S2", "yes", "HOM", 0.999, "PASS", ".", ".", "."),
-    (263, "S3", "yes", "HOM", 0.997, "PASS", ".", "inherited", "father_carrier"),
+    (263, "S3", "yes", "HOM", 0.997, "PASS", ".", "inherited", "."),
     # Length heteroplasmy, mother 30%, child 45%.
     (302, "S2", "yes", "HET", 0.30, "PASS", "length_heteroplasmy", ".", "."),
     (302, "S3", "yes", "HET", 0.45, "PASS", "length_heteroplasmy", "inherited", "."),
-    # A child's de novo heteroplasmy: the mother's level from the counts.
+    # A clean de novo heteroplasmy: the mother's level from the counts.
     (5460, "S2", "no", "not_called", 0.002, ".", ".", ".", "."),
     (5460, "S3", "yes", "HET", 0.18, "PASS", ".", "de_novo", "."),
-    # The cell-line father's heteroplasmy: greyed.
+    # The cell-line father's heteroplasmy (greyed), also in the child; the
+    # mother's trace is a low-support call under the floor.
     (4216, "S1", "yes", "HET", 0.25, "PASS", ".", ".", "."),
-    # A mother's filtered call, lost in the child.
+    (4216, "S2", "yes", "below_floor", 0.003, "PASS", "low_support", ".", "."),
+    (4216, "S3", "yes", "HET", 0.06, "PASS", ".", "de_novo", "father_carrier"),
+    # A mother's filtered call, not in the child: lost made uncertain.
     (9477, "S2", "yes", "HET", 0.12, "strand_bias", ".", ".", "."),
-    (9477, "S3", "no", "not_called", 0.0, ".", ".", "lost", "."),
-    # A heteroplasmy at a learned artefact site.
-    (12684, "S3", "yes", "HET", 0.07, "PASS", "artefact_site", "de_novo", "."),
+    (9477, "S3", "no", "not_called", 0.0, ".", ".", "uncertain", "doubtful_call"),
+    # A heteroplasmy at a learned artefact site: de novo made uncertain.
+    (12684, "S3", "yes", "HET", 0.07, "PASS", "artefact_site", "uncertain", "doubtful_call"),
     # A LOW-tier call only: hidden until the toggle is on.
-    (16129, "S3", "yes", "LOW", 0.03, "PASS", ".", "de_novo", "."),
+    (16129, "S3", "yes", "LOW", 0.03, "PASS", ".", "uncertain", "."),
     (16129, "S2", "no", "not_called", 0.001, ".", ".", ".", "."),
-]
+    # MTQ: the cell-line mother's heteroplasmy, absent in both children.
+    (15326, "MQ2", "yes", "HET", 0.40, "PASS", ".", ".", "."),
+    (15326, "MQ3", "no", "not_called", 0.0, ".", ".", "uncertain", "mother_not_ok"),
+    (15326, "MQ4", "no", "not_called", 0.0, ".", ".", "uncertain", "sample_not_ok,mother_not_ok"),
+    # Both children's heteroplasmy, absent in the mother.
+    (13708, "MQ2", "no", "not_called", 0.0, ".", ".", ".", "."),
+    (13708, "MQ3", "yes", "HET", 0.15, "PASS", ".", "uncertain", "mother_not_ok"),
+    (13708, "MQ4", "yes", "HET", 0.11, "PASS", ".", "uncertain", "sample_not_ok,mother_not_ok"),
+]  # fmt: skip
 
 #: The cohort sites: pos -> (n_samples, hom_ac, het_ac, low_ac, max_het, fhom,
-#: fhet, flags). AN is the cohort's six samples.
+#: fhet, flags). AN is the cohort's ten samples, six of them founders.
 MITO_SITES = {
-    263: (6, 6, 0, 0, ".", 4, 0, "."),
+    263: (10, 10, 0, 0, ".", 6, 0, "."),
     302: (3, 0, 3, 0, 0.45, 0, 2, "length_heteroplasmy"),
-    750: (6, 6, 0, 0, ".", 4, 0, "homopolymer"),
-    4216: (1, 0, 1, 0, 0.25, 0, 1, "."),
+    750: (10, 10, 0, 0, ".", 6, 0, "homopolymer"),
+    4216: (2, 0, 2, 0, 0.25, 0, 1, "."),
     5460: (1, 0, 1, 0, 0.18, 0, 0, "."),
     8860: (2, 0, 2, 0, 0.09, 0, 1, "numt_like"),
+    9150: (1, 0, 1, 0, 0.06, 0, 1, "low_support"),
     9477: (1, 0, 1, 0, 0.12, 0, 1, "."),
     12684: (3, 0, 1, 2, 0.07, 0, 0, "artefact_site,recurrent_low"),
+    13708: (2, 0, 2, 0, 0.15, 0, 0, "."),
+    15326: (1, 0, 1, 0, 0.40, 0, 1, "."),
     16129: (1, 0, 0, 1, ".", 0, 0, "."),
 }
+MITO_FOUNDERS = 6
 
 MITO_ARTEFACTS = [
-    (12684, 3, 6, 0.5, -0.81, "recurrent_low_numt_like"),
-    (8860, 2, 6, 0.333, -0.74, "numt_like"),
+    (12684, 3, 10, 0.3, -0.81, "recurrent_low_numt_like"),
+    (8860, 2, 10, 0.2, -0.74, "numt_like"),
 ]
 
-_MITO_PARENTS = {"S3": ("S1", "S2")}
+_MITO_PARENTS = {"S3": ("S1", "S2"), "MQ3": ("MQ1", "MQ2"), "MQ4": ("MQ1", "MQ2")}
 _MITO_FAMILY = {"S1": "1001", "S2": "1001", "S3": "1001", "S4": "1002",
-                "S5": "AU-X-1", "S6": "AU-X-1"}  # fmt: skip
+                "S5": "AU-X-1", "S6": "AU-X-1", "MQ1": "MTQ", "MQ2": "MTQ",
+                "MQ3": "MTQ", "MQ4": "MTQ"}  # fmt: skip
+#: The families with family tables.
+MITO_FAMILIES = ("1001", "MTQ")
 
 
 def _mito_floor(mtcn: float) -> float:
     return round(max(0.01, 3 / (1 + mtcn)), 4)
 
 
+def _mito_calls(sid: str) -> List:
+    """A sample's calls at 1% or more (``calls.tsv``)."""
+    return [
+        t for t in MITO_TRANSMISSION if t[1] == sid and t[2] == "yes" and t[4] >= 0.01
+    ]
+
+
 def _mito_sample_row(sid: str) -> List:
     depth, nuclear, mtcn, hap, quality, contamination, status, flags = MITO_SAMPLES[sid]
-    calls = [t for t in MITO_TRANSMISSION if t[1] == sid and t[2] == "yes"]
+    calls = _mito_calls(sid)
     by_tier = {k: sum(1 for t in calls if t[3] == k) for k in ("HOM", "HET", "LOW")}
-    if sid not in ("S1", "S2", "S3"):
+    if _MITO_FAMILY[sid] not in MITO_FAMILIES:
         by_tier = {"HOM": 38, "HET": 2 if status != "HYPERMUTATED" else 41, "LOW": 3}
     return [
         sid, depth, depth - 25, nuclear, mtcn, "0.0" if status != "CELL_LINE" else "48.5",
         _mito_floor(mtcn), hap, quality, "YES" if contamination != "." else "NO",
-        contamination, by_tier["HOM"], by_tier["HET"], by_tier["LOW"], 0,
+        contamination, by_tier["HOM"], by_tier["HET"], by_tier["LOW"],
+        sum(1 for t in MITO_TRANSMISSION if t[1] == sid and t[3] == "below_floor"),
         sum(1 for t in calls if t[5] != "PASS"), status, flags,
     ]  # fmt: skip
 
@@ -2778,34 +2826,39 @@ def _mito_level(pos: int, sid: str) -> Optional[float]:
     return next((t[4] for t in MITO_TRANSMISSION if t[0] == pos and t[1] == sid), None)
 
 
+def _mito_reads(level: float, depth: int = 2600) -> int:
+    return round(level * depth)
+
+
 def _mito_transmission_rows(fid: str) -> List[List]:
     rows = []
     for pos, sid, called, tier, level, gatk, flags, trans, tflags in MITO_TRANSMISSION:
+        if _MITO_FAMILY[sid] != fid:
+            continue
         father, mother = _MITO_PARENTS.get(sid, (".", "."))
         depth = 2600
         if mother != ".":
             m_level = _mito_level(pos, mother) or 0.0
-            m_cells = [
-                m_level,
-                round(m_level * depth),
-                depth,
-                round(level - m_level, 4),
-            ]
+            m_cells = [m_level, _mito_reads(m_level), depth, round(level - m_level, 4)]
             f_level = _mito_level(pos, father) or 0.0
         else:
             m_cells, f_level = [".", ".", ".", "."], "."
         rows.append(
             [fid, *_mito_locus(pos), sid, father, mother, MITO_SAMPLES[sid][6],
              _mito_floor(MITO_SAMPLES[sid][2]), called, tier, level,
-             round(level * depth), depth, gatk, flags, *m_cells, trans, f_level,
+             _mito_reads(level), depth, gatk, flags, *m_cells, trans, f_level,
              tflags]
         )  # fmt: skip
     return rows
 
 
-def add_mito(data: Path, fid: str = "1001", cohort: Optional[str] = "DEMO") -> None:
-    """The mito step's tables for DEMO's samples, 1001's family tables and,
-    unless ``cohort`` is ``None``, the cohort's (``mt_v1``)."""
+def add_mito(data: Path, cohort: Optional[str] = "DEMO") -> None:
+    """The mito step's tables: every sample's, the family tables of 1001 and
+    MTQ (appended to DEMO's pedigree) and, unless ``cohort`` is ``None``, the
+    cohort's (``mt_v1``)."""
+    pedigree = data / "cohorts" / "DEMO" / "DEMO.pedigree.tsv"
+    with open(pedigree, "a") as fh:
+        fh.write("".join("\t".join(r) + "\n" for r in MITO_QUARTET))
     for sid in MITO_SAMPLES:
         mdir = sample_dir(data, sid) / "mito"
         write_tsv(mdir / f"{sid}.{MITO_LABEL}.tsv", MITO_SAMPLE_COLUMNS,
@@ -2814,36 +2867,12 @@ def add_mito(data: Path, fid: str = "1001", cohort: Optional[str] = "DEMO") -> N
             mdir / f"{sid}.{MITO_LABEL}.calls.tsv",
             MITO_CALL_COLUMNS,
             [
-                [*_mito_locus(t[0]), t[4], round(t[4] * 2600), 2600, t[3], t[5], t[6]]
-                for t in MITO_TRANSMISSION
-                if t[1] == sid and t[2] == "yes"
+                [*_mito_locus(t[0]), t[4], _mito_reads(t[4]), 2600, t[3], t[5], t[6]]
+                for t in _mito_calls(sid)
             ],
         )
-    fdir = family_dir(data, fid) / "mito"
-    members = [s for s, f in _MITO_FAMILY.items() if f == fid]
-    lineage = []
-    for sid in members:
-        father, mother = _MITO_PARENTS.get(sid, (".", "."))
-        hap = MITO_SAMPLES[sid][3]
-        if mother != ".":
-            check = ["PASS", 39, 0]
-            mother_hap = MITO_SAMPLES[mother][3]
-        else:
-            check, mother_hap = ["NO_MOTHER", ".", "."], "."
-        lineage.append(
-            [fid, sid, father, mother, MITO_SAMPLES[sid][6], hap,
-             MITO_SAMPLES[sid][4], mother_hap, *check, 0, "."]
-        )  # fmt: skip
-    write_tsv(fdir / f"{fid}.{MITO_LABEL}.lineage.tsv", MITO_LINEAGE_COLUMNS, lineage)
-    write_tsv(
-        fdir / f"{fid}.{MITO_LABEL}.transmission.tsv",
-        MITO_TRANSMISSION_COLUMNS,
-        _mito_transmission_rows(fid),
-    )
-    (fdir / f"{fid}.{MITO_LABEL}.inputs.tsv").write_text(
-        f"#inputs v1\n#step mito\n#label {MITO_LABEL}\n"
-        + snapshot_rows([r for r in DEMO_PEDIGREE if r[0] == fid])
-    )
+    for fid in MITO_FAMILIES:
+        _add_mito_family(data, fid)
     if cohort is None:
         return
     cdir = data / "cohorts" / cohort / "mito"
@@ -2851,7 +2880,7 @@ def add_mito(data: Path, fid: str = "1001", cohort: Optional[str] = "DEMO") -> N
     for sid, family in _MITO_FAMILY.items():
         row = _mito_sample_row(sid)
         check = "PASS" if sid in _MITO_PARENTS else "NO_MOTHER"
-        founder = "no" if sid in ("S3", "S6") else "yes"
+        founder = "no" if sid in _MITO_PARENTS or sid == "S6" else "yes"
         samples.append([row[0], family, founder, *row[1:], check, "."])
     write_tsv(
         cdir / f"{cohort}.{MITO_LABEL}.samples.tsv",
@@ -2859,12 +2888,12 @@ def add_mito(data: Path, fid: str = "1001", cohort: Optional[str] = "DEMO") -> N
         + ["maternal_check", "sibling_mismatch"],
         samples,
     )  # fmt: skip
-    n = len(MITO_SAMPLES)
+    n, f = len(MITO_SAMPLES), MITO_FOUNDERS
     write_tsv(
         cdir / f"{cohort}.{MITO_LABEL}.sites.tsv",
         MITO_SITE_COLUMNS,
         [
-            [*_mito_locus(pos), ns, hom, n, het, low, n, mx, fhom, 4, fhet, 4, flags]
+            [*_mito_locus(pos), ns, hom, n, het, low, n, mx, fhom, f, fhet, f, flags]
             for pos, (ns, hom, het, low, mx, fhom, fhet, flags) in MITO_SITES.items()
         ],
     )
@@ -2872,4 +2901,36 @@ def add_mito(data: Path, fid: str = "1001", cohort: Optional[str] = "DEMO") -> N
         cdir / f"{cohort}.{MITO_LABEL}.artefacts.tsv",
         MITO_ARTEFACT_COLUMNS,
         [[pos, *MITO_LOCI[pos][:2], *rest] for pos, *rest in MITO_ARTEFACTS],
+    )
+
+
+def _add_mito_family(data: Path, fid: str) -> None:
+    fdir = family_dir(data, fid) / "mito"
+    lineage = []
+    for sid in [s for s, f in _MITO_FAMILY.items() if f == fid]:
+        father, mother = _MITO_PARENTS.get(sid, (".", "."))
+        if mother != ".":
+            check = ["PASS", 39, 0]
+            mother_hap = MITO_SAMPLES[mother][3]
+        else:
+            check, mother_hap = ["NO_MOTHER", ".", "."], "."
+        siblings = [
+            k
+            for k, v in _MITO_PARENTS.items()
+            if v == _MITO_PARENTS.get(sid) and k != sid
+        ]
+        lineage.append(
+            [fid, sid, father, mother, MITO_SAMPLES[sid][6], MITO_SAMPLES[sid][3],
+             MITO_SAMPLES[sid][4], mother_hap, *check, len(siblings),
+             "no" if siblings else "."]
+        )  # fmt: skip
+    write_tsv(fdir / f"{fid}.{MITO_LABEL}.lineage.tsv", MITO_LINEAGE_COLUMNS, lineage)
+    write_tsv(
+        fdir / f"{fid}.{MITO_LABEL}.transmission.tsv",
+        MITO_TRANSMISSION_COLUMNS,
+        _mito_transmission_rows(fid),
+    )
+    members = [r for r in DEMO_PEDIGREE + MITO_QUARTET if r[0] == fid]
+    (fdir / f"{fid}.{MITO_LABEL}.inputs.tsv").write_text(
+        f"#inputs v1\n#step mito\n#label {MITO_LABEL}\n" + snapshot_rows(members)
     )

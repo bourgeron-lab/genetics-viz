@@ -77,11 +77,12 @@ def test_family_tables_and_member_metrics(family):
 
 def test_cohort_tables(demo):
     data = mito.load_cohort_mito(demo)
-    assert len(data.samples) == 6 and len(data.artefacts) == 2
+    assert len(data.samples) == 10 and len(data.artefacts) == 2
     # family_id is a string even when numeric-looking.
-    assert {r["family_id"] for r in data.samples} == {"1001", "1002", "AU-X-1"}
+    assert {r["family_id"] for r in data.samples} == {"1001", "1002", "AU-X-1", "MTQ"}
     assert mito.status_counts(data.samples) == {
-        "OK": 2, "CONTAMINATED": 1, "CELL_LINE": 1, "HYPERMUTATED": 1, "LOW_MTCN": 1,
+        "OK": 4, "CONTAMINATED": 1, "CELL_LINE": 2, "HYPERMUTATED": 1, "LOW_DEPTH": 1,
+        "LOW_MTCN": 1,
     }  # fmt: skip
 
 
@@ -112,8 +113,10 @@ def test_filtered_calls_and_artefact_sites_are_greyed(family):
     rows = mito.transmission_rows(family.transmission)
     filtered = _by(rows, "m.9477G>A", "S2")
     assert filtered["_muted"] and "strand_bias" in filtered["note"]
-    # The child's level from the counts has no filter of its own.
-    assert not _by(rows, "m.9477G>A", "S3")["_muted"]
+    # The child's level from the counts has no filter of its own, but its
+    # class rests on the filtered call: uncertain, doubtful_call.
+    lost = _by(rows, "m.9477G>A", "S3")
+    assert lost["transmission"] == "uncertain" and "doubtful call" in lost["note"]
     artefact = _by(rows, "m.12684G>A", "S3")
     assert artefact["_muted"] and "artefact site" in artefact["note"]
     assert not _by(rows, "m.5460G>A", "S3")["_muted"]
@@ -141,7 +144,7 @@ def test_mother_and_child_side_by_side(family):
     assert (child["level"], child["mother_level"]) == ("45.0%", "30.0%")
     assert child["shift"] == "↑15.0 pts"
     assert child["transmission_badges"][0]["label"] == "inherited"
-    assert _by(rows, "m.9477G>A", "S3")["transmission"] == "lost"
+    assert _by(rows, "m.9477G>A", "S3")["transmission"] == "uncertain"
 
 
 def test_member_selection(family):
@@ -179,7 +182,7 @@ def test_site_rows_hide_low_and_grey_artefacts(demo):
     assert _by(rows, "m.12684G>A")["_muted"]
     assert _by(rows, "m.8860A>G")["_muted"]  # numt_like
     assert not _by(rows, "m.263A>G")["_muted"]
-    assert _by(rows, "m.263A>G")["hom"] == "6/6"
+    assert _by(rows, "m.263A>G")["hom"] == "10/10"
     kept = mito.site_rows(data.sites, hide_greyed=True)
     assert not [r for r in kept if r["_muted"]]
     assert {r["gene"] for r in mito.site_rows(data.sites, gene="nd1")} == {"MT-ND1"}
@@ -190,7 +193,7 @@ def test_site_rows_hide_low_and_grey_artefacts(demo):
         r["locus_class"] for r in mito.site_rows(data.sites, locus_class="rRNA")
     } == {"rRNA"}
     assert all(
-        r["het"] != "0/6" for r in mito.site_rows(data.sites, heteroplasmic_only=True)
+        r["het"] != "0/10" for r in mito.site_rows(data.sites, heteroplasmic_only=True)
     )
 
 
@@ -210,3 +213,75 @@ def test_nothing_is_worded_as_pathogenic():
     text = str(mito.CONFIG).lower()
     for word in ("pathogenic", "reportable", "acmg"):
         assert word not in text
+
+
+# ---------------------------------------------------------------------------
+# ghfc-ngs#103 flags: low_support, doubtful_call, sample_not_ok,
+# mother_not_ok, father_carrier
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def quartet(data_dir, demo):
+    return mito.load_family_mito(data_dir, "MTQ")
+
+
+def test_low_support_is_greyed_like_an_artefact(family, demo):
+    rows = mito.transmission_rows(family.transmission)
+    trace = _by(rows, "m.4216T>C", "S2")
+    assert trace["_tier"] == "below_floor"
+    assert trace["_muted"] and "low support" in trace["note"]
+    badge = next(b for b in trace["flags_badges"] if b["label"] == "low support")
+    assert "fewer than 10 alternate reads" in badge["tooltip"].lower()
+    sites = mito.load_cohort_mito(demo).sites
+    site = _by(mito.site_rows(sites), "m.9150A>G")
+    assert site["_muted"] and site["note"] == "low support"
+    kept = mito.site_rows(sites, hide_greyed=True)
+    assert "m.9150A>G" not in {r["variant"] for r in kept}
+
+
+def test_father_carrier_is_shown_not_greyed(family):
+    row = _by(mito.transmission_rows(family.transmission), "m.4216T>C", "S3")
+    assert row["transmission"] == "de novo" and not row["_muted"]
+    badge = next(b for b in row["flags_badges"] if b["label"] == "father carrier")
+    assert "father carries it" in badge["tooltip"]
+
+
+def test_uncertain_classes_are_greyed_with_their_reason(quartet):
+    rows = mito.transmission_rows(quartet.transmission)
+    mq3 = _by(rows, "m.13708G>A", "MQ3")
+    assert mq3["transmission"] == "uncertain"
+    assert mq3["_muted"] and mq3["note"] == "mother not OK"
+    mq4 = _by(rows, "m.13708G>A", "MQ4")
+    assert "sample not OK" in mq4["note"] and "mother not OK" in mq4["note"]
+    assert {b["label"] for b in mq4["flags_badges"]} == {
+        "sample not OK",
+        "mother not OK",
+    }
+    # The cell-line mother's own heteroplasmy is greyed by her status.
+    assert _by(rows, "m.15326A>G", "MQ2")["_muted"]
+
+
+@pytest.mark.parametrize("flag", ["doubtful_call", "sample_not_ok", "mother_not_ok"])
+def test_each_uncertain_flag_greys(flag):
+    row = {"tier": "not_called", "called": "no", "transmission_flags": flag}
+    assert mito.muted_reasons(row, "OK", "transmission_flags")
+    other = {**row, "transmission_flags": "father_carrier"}
+    assert not mito.muted_reasons(other, "OK", "transmission_flags")
+
+
+def test_the_default_view_keeps_its_rows(family, quartet):
+    """Greying never drops a row: only LOW does, until the switch."""
+    for data in (family, quartet):
+        kept = {
+            (r["pos"], r["ref"], r["alt"])
+            for r in data.transmission
+            if r["tier"] in ("HOM", "HET")
+        }
+        expected = [
+            r
+            for r in data.transmission
+            if r["tier"] != "LOW" and (r["pos"], r["ref"], r["alt"]) in kept
+        ]
+        assert len(mito.transmission_rows(data.transmission)) == len(expected)
+    assert len(mito.transmission_rows(family.transmission)) == 13

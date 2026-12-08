@@ -215,8 +215,10 @@ def render_mt_tab(
             ui.label(
                 "One row per allele and member. Mother and Shift are the mother's"
                 " level and the child's minus it. Greyed: a call Mutect2 filtered,"
-                " a cohort artefact or NUMT-like site, or a heteroplasmy of a cell"
-                " line, contaminated or hypermutated sample. Levels from the counts"
+                " a cohort artefact or NUMT-like site, a call with low read support,"
+                " a heteroplasmy of a cell line, contaminated or hypermutated"
+                " sample, or a class the step made uncertain (doubtful call, child"
+                " or mother not OK; hover a flag for why). Levels from the counts"
                 " (not called) have no filter. Nothing here is a classification."
             ).classes("text-xs text-gray-500")
 

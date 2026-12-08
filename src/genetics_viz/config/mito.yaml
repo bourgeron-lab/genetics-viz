@@ -114,7 +114,12 @@ flags:
   homopolymer: {label: "homopolymer", help: "In or next to a homopolymer run"}
   length_heteroplasmy: {label: "length heteroplasmy", help: "302, 310, 567, 955 or 16182: inherited, a lineage marker"}
   recurrent_low: {label: "recurrent low", help: "Low level in many samples of the cohort"}
-  father_carrier: {label: "father carrier", help: "Also in the father: a 'de novo' call there is likely an artefact or a NUMT"}
+  low_support: {label: "low support", greyed: true, help: "Fewer than 10 alternate reads, or a heteroplasmy covered by fewer than 100 reads"}
+  # transmission_flags: why a would-be de novo or lost allele is "uncertain".
+  doubtful_call: {label: "doubtful call", greyed: true, help: "The call behind the class is filtered, at an artefact or homopolymer site, a length heteroplasmy or low support: read as uncertain"}
+  sample_not_ok: {label: "sample not OK", greyed: true, help: "The child's sample status is not OK (a cell line, contamination, low depth or copy number): read as uncertain"}
+  mother_not_ok: {label: "mother not OK", greyed: true, help: "The mother's sample status is not OK (a cell line, contamination, low depth or copy number): read as uncertain"}
+  father_carrier: {label: "father carrier", help: "The child has it, the mother lacks it and the father carries it at 1% or more: likely an artefact or a NUMT, not a de novo"}
 
 locus_classes:
   protein: "#1565c0"

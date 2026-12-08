@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Cohort page**: the samples (statuses, mtCN, haplogroups, counts by tier; they follow the individuals filter), the sites with filters (gene or position, region, class, heteroplasmic only, hide greyed) and the learned artefact sites.
   - **The LOW tier (1–5%) is hidden** until "Show LOW tier" is on: it is not calibrated yet. Calls Mutect2 filtered, artefact and NUMT-like sites, and every heteroplasmy of a cell line, contaminated or hypermutated sample are greyed, with the reason. Nothing is worded as pathogenic or reportable.
   - Readers see a maternal mismatch as "Pedigree relationship inconsistent", as in Sample QC.
+  - **The ghfc-ngs #103 flags**: calls with low read support (`low support`: under 10 alternate reads, or a heteroplasmy under 100 reads) are greyed like artefact sites; a transmission the step made uncertain is greyed with its reason (`doubtful call`, `sample not OK`, `mother not OK`); `father carrier` (the father has the child's would-be de novo) is shown, not greyed. Each flag explains itself on hover. Greying hides nothing: the default view's rows are unchanged.
 
 ## [0.50.0] - 2026-12-05
 
