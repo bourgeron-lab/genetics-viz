@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-08
+
 ### Added
 - **MT variant review**: each row of the family MT table opens a review of the allele: what the mito step measured in every member, the reads on chrM in IGV with the mother's beside the member's (other members on demand), a validation (present, absent or uncertain; maternal or de novo origin, as mtDNA comes from the mother; homoplasmic or heteroplasmic) and a diagnostic. MT validations and diagnostics have their own files (`validations/mito.tsv`, `diagnostics/mito.tsv`), and show in the table, the Diagnostics panel, the family report and the Validation and Diagnostic pages.
 - **De novo heteroplasmies on the cohort MT tab**: the children's de novo calls across the cohort's families, following the individuals filter, with "Include uncertain" for the calls the step held back. Each family link opens the review.
