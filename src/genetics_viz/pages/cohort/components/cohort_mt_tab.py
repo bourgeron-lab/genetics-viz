@@ -1,7 +1,9 @@
 """MT tab (cohort page): the ghfc-ngs ``mito`` step's cohort tables.
 
 The samples table (QC statuses, mtCN, haplogroups; it follows the individuals
-filter), the sites table with its filters, and the learned artefact list. The
+filter), the children's de novo heteroplasmies (read from every family's
+transmission table), the sites table with its filters (opening on the
+heteroplasmic sites of the coding region), and the learned artefact list. The
 ``LOW`` tier is hidden until the switch is on; artefact and NUMT-like sites
 are greyed, and so is a sample whose heteroplasmies are not interpretable.
 """
@@ -16,11 +18,14 @@ from genetics_viz.components.download_button import Download, download_button
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.utils.auth import can_write
 from genetics_viz.utils.export import export_filename, rows_to_tsv
+from genetics_viz.utils import mito_curation as mc
 from genetics_viz.utils.mito import (
     LOCUS_CLASSES,
     MitoCohort,
     artefact_rows,
+    cohort_denovo_rows,
     cohort_sample_rows,
+    load_cohort_transmission,
     load_cohort_mito,
     probe_cohort_mito,
     site_rows,
@@ -95,6 +100,33 @@ def _site_columns(show_low: bool) -> List[Dict[str, Any]]:
     return columns
 
 
+_DENOVO_COLUMNS: List[Dict[str, Any]] = [
+    {"id": "FID", "header": "Family", "cellType": "link", "hrefField": "_href",
+     "sortable": True},
+    {"id": "sample", "header": "Child", "sortable": True},
+    {"id": "variant", "header": "Variant", "sortable": True, "sortField": "_pos",
+     "sorting": "numerical"},
+    {"id": "gene", "header": "Gene", "sortable": True},
+    {"id": "locus_class", "header": "Class", "sortable": True},
+    {"id": "tier", "header": "Tier", "cellType": "badge_list", "sortable": True},
+    {"id": "level", "header": "Level", "sortable": True, "sortField": "_level",
+     "sorting": "numerical"},
+    {"id": "reads", "header": "Alt/depth"},
+    {"id": "mother_level", "header": "Mother", "sortable": True,
+     "sortField": "_mother_level", "sorting": "numerical"},
+    {"id": "father_level", "header": "Father"},
+    {"id": "transmission", "header": "Transmission", "cellType": "badge_list",
+     "sortable": True},
+    {"id": "flags", "header": "Flags", "cellType": "badge_list"},
+    {"id": "gatk_filter", "header": "Filter"},
+    {"id": "validation", "header": "Validation", "cellType": "badge_list",
+     "sortable": True},
+    {"id": "diagnostic", "header": "Diagnostic", "cellType": "badge_list",
+     "sortable": True},
+    {"id": "status", "header": "Sample status"},
+    {"id": "note", "header": "Greyed", "maxWidth": 220},
+]  # fmt: skip
+
 _ARTEFACT_COLUMNS: List[Dict[str, Any]] = [
     {"id": "variant", "header": "Variant", "sortable": True, "sortField": "_pos",
      "sorting": "numerical"},
@@ -121,6 +153,14 @@ def _ids(columns: List[Dict[str, Any]]) -> List[str]:
     return [c["id"] for c in columns]
 
 
+def _cohort_curation(data_dir: Any) -> Tuple[Dict, Dict]:
+    """Every family's standing MT validations and verdicts. Blocking."""
+    return (
+        mc.standing_by_family(mc.read_mt_validations(data_dir)),
+        mc.standing_diagnostics(data_dir),
+    )
+
+
 def render_cohort_mt_tab(
     store: Any,
     cohort: Any,
@@ -135,11 +175,31 @@ def render_cohort_mt_tab(
         "label": None,
         "show_low": False,
         "gene": "",
-        "region": "",
+        # The sites table opens on the heteroplasmies of the coding region:
+        # homoplasmies are mostly haplogroup markers, and the control region
+        # holds the hypervariable sites and length heteroplasmies.
+        "region": "coding",
         "locus_class": "",
-        "heteroplasmic_only": False,
+        "heteroplasmic_only": True,
         "hide_greyed": False,
+        "transmission": None,
+        "curation": ({}, {}),
+        "include_uncertain": False,
     }
+
+    def denovo() -> List[Dict[str, Any]]:
+        if state["transmission"] is None:
+            return []
+        validations, verdicts = state["curation"]
+        return cohort_denovo_rows(
+            state["transmission"],
+            _keys(filtered_state),
+            cohort.name,
+            show_low=state["show_low"],
+            include_uncertain=state["include_uncertain"],
+            validations=validations,
+            diagnostics=verdicts,
+        )
 
     def samples() -> List[Dict[str, Any]]:
         data: Optional[MitoCohort] = state["data"]
@@ -181,6 +241,7 @@ def render_cohort_mt_tab(
             def on_low(e: Any) -> None:
                 state["show_low"] = bool(e.value)
                 samples_body.refresh()
+                denovo_body.refresh()
                 sites_body.refresh()
 
             ui.switch("Show LOW tier (1–5%)", value=False, on_change=on_low).props(
@@ -193,6 +254,8 @@ def render_cohort_mt_tab(
                 [
                     Download("samples", "Samples (shown)", filename("samples"),
                              lambda: rows_to_tsv(samples(), _ids(_sample_columns(state["show_low"])))),
+                    Download("denovo", "De novo heteroplasmies (shown)", filename("denovo"),
+                             lambda: rows_to_tsv(denovo(), _ids(_DENOVO_COLUMNS))),
                     Download("sites", "Sites (shown)", filename("sites"),
                              lambda: rows_to_tsv(sites(), _ids(_site_columns(state["show_low"])))),
                     Download("artefacts", "Artefact sites", filename("artefacts"),
@@ -242,6 +305,50 @@ def render_cohort_mt_tab(
             ).classes("text-xs text-gray-500")
 
         samples_body()
+
+        @ui.refreshable
+        def denovo_body() -> None:
+            if state["data"] is None:
+                return
+            with ui.row().classes("items-center gap-3 w-full mt-4"):
+                ui.label("De novo heteroplasmies").classes("text-md font-semibold")
+                if state["transmission"] is None:
+                    ui.spinner(size="sm")
+                    return
+
+                def on_uncertain(e: Any) -> None:
+                    state["include_uncertain"] = bool(e.value)
+                    denovo_body.refresh()
+
+                ui.switch(
+                    "Include uncertain",
+                    value=state["include_uncertain"],
+                    on_change=on_uncertain,
+                ).props("dense").tooltip(
+                    "Would-be de novo calls the step made uncertain: a doubtful"
+                    " call, or a child or mother whose sample is not OK"
+                ).mark("cohort-mt-denovo-uncertain")
+            rows = denovo()
+            ui.label(f"{len(rows)} calls in children").classes("text-xs text-gray-600")
+            with ui.element("div").classes("w-full").mark("cohort-mt-denovo"):
+                if rows:
+                    DataTable(
+                        columns=_DENOVO_COLUMNS,
+                        rows=rows,
+                        row_key="key",
+                        pagination={"rowsPerPage": 20},
+                    )
+                else:
+                    ui.label("None among the individuals shown.").classes(
+                        "text-gray-500 italic text-sm"
+                    )
+            ui.label(
+                "5% or more in the child, under 1% or the floor in the mother, from"
+                " each family's transmission table. A family link opens the review"
+                " (reads on chrM with the mother's, validation, diagnostic)."
+            ).classes("text-xs text-gray-500")
+
+        denovo_body()
 
         @ui.refreshable
         def site_controls() -> None:
@@ -360,9 +467,28 @@ def render_cohort_mt_tab(
         state["label"] = data.label if data is not None else None
         provenance.text = f"mito step · {data.label}" if data is not None else ""
         samples_body.refresh()
+        denovo_body.refresh()
         site_controls.refresh()
         sites_body.refresh()
         artefacts_body.refresh()
+        if data is None:
+            return
+        try:
+            transmission = await asyncio.to_thread(
+                load_cohort_transmission, store.data_dir, cohort, data.label
+            )
+            curation = await asyncio.to_thread(_cohort_curation, store.data_dir)
+        except Exception:
+            logger.warning(
+                "Failed to read the mito families of %s", cohort.name, exc_info=True
+            )
+            transmission, curation = [], ({}, {})
+        state.update(transmission=transmission, curation=curation)
+        denovo_body.refresh()
 
-    refreshers.append(samples_body.refresh)
+    def refresh_scope() -> None:
+        samples_body.refresh()
+        denovo_body.refresh()
+
+    refreshers.append(refresh_scope)
     ui.timer(0.05, load, once=True)

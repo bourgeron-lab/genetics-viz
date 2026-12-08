@@ -783,6 +783,8 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
                                 selected_members=selected_members,
                                 data_table_refreshers=data_table_refreshers,
                                 cohort=cohort,
+                                review=link.get("mtv"),
+                                on_saved=on_acks_changed,
                             )
                         else:
                             with ui.column().classes(

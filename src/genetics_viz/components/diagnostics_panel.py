@@ -27,6 +27,7 @@ from genetics_viz.utils.diagnostic_badges import (
     verdict_label,
     verdict_symbol,
 )
+from genetics_viz.utils.mito_curation import describe as describe_mt
 from genetics_viz.utils.gene_scoring import (
     GeneScorer,
     build_gene_badges,
@@ -116,6 +117,9 @@ def render_family_diagnostics(
                 text, tooltip = describe_upd(data_dir, family_id, entry)
                 _kind_tag("UPD").tooltip(tooltip)
                 ui.label(text).classes("text-xs font-medium").tooltip(tooltip)
+            elif source == "mt":
+                _kind_tag("MT").tooltip("Mitochondrial DNA variant")
+                ui.label(describe_mt(entry)).classes("text-xs font-medium")
             elif source == "aneuploidy":
                 text, tooltip = describe_aneuploidy(
                     data_dir, family_id, entry, show_detail=can_write()
