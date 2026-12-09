@@ -245,7 +245,7 @@ src/genetics_viz/
     inheritance.py                # Trio transmission + MOI consistency verdicts
     user_preferences.py           # <config>.preferences.yaml: per-user prefs, locked atomic writes
     ghfc_ngs_docs.py              # Upstream params.md fetch + link rewriting
-    pipeline_params.py            # <NAME>.params.yml discovery and parsing
+    pipeline_params.py            # <NAME>.params.yml discovery and parsing; read with <PROJECT>.params.yml beside cohorts/ as one (load_params)
     score_colors.py               # Continuous score color ranges
     vep.py                        # VEP consequence utilities (from YAML)
     pedigree_labels.py            # Sex/phenotype code normalisation and labels

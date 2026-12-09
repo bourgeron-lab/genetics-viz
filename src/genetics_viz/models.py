@@ -602,9 +602,14 @@ class DataStore:
         cost that. The state reader caches on the file's own stat instead, so it
         picks up a rewrite without help from here.
         """
+        from genetics_viz.utils.pipeline_params import find_project_params_file
+
         mtimes = {
             cohort_path.name: max(
-                _mtime_or_zero(pedigree_file), _mtime_or_zero(params_file)
+                _mtime_or_zero(pedigree_file),
+                _mtime_or_zero(params_file),
+                # The project's parameters file, read with every cohort's own
+                _mtime_or_zero(find_project_params_file(params_file)),
             )
             for cohort_path, pedigree_file, params_file in _iter_cohort_dirs(
                 self.cohorts_dir
