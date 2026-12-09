@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-09
+
 ### Added
 - **ACMG evidence computed by the pipeline** (ghfc-ngs `wombat_acmg_ruleset`, pywombat's `acmg_*` columns), on the family SNVs/Indels tab.
   - **An `ACMG (computed)` column**, in every view that shows MOI. Filled badges are the criteria applied without the curator: those pywombat scored (PP3 or BP4 at its calibrated strength, BP7, BA1), `PM2_Supporting` for a variant absent from gnomAD, and `PS2` for a call a curator validated as present and de novo. Outlined badges with a `?` are for the curator to decide: `PVS1?` for a loss-of-function candidate, `PS2?` for a de novo call nobody validated yet, `PM3?` for a second variant of the gene in trans or of unknown phase, `PM4?`, `BP3?`. Hover a badge for the reason. The twelve raw columns are in the column selector, under ACMG. A table built without a ruleset has no such column.
