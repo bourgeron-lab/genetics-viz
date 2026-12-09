@@ -8,7 +8,8 @@ no column says so.
 
 A criterion is written as its code at its own strength, else with the strength
 as a suffix (``PM2_Supporting``, ``PVS1_Strong``). An origin may follow,
-``:computed`` (by the pipeline, once pywombat writes criteria) or ``:curator``;
+``:computed`` (applied without the curator: scored by pywombat, or by the app
+from gnomAD absence or a validated de novo call, ``utils/acmg_auto.py``) or ``:curator``;
 none means the curator. Records without criteria are ``legacy``: the verdict
 alone, as before v0.46.
 """

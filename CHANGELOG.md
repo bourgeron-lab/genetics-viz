@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The review dialog lists the allele's evidence and links out.
   - Evidence only: no classification, nothing in the family report. Tables written without the bundle show as before.
 
+## [0.54.0] - 2026-12-09
+
+### Added
+- **ACMG evidence computed by the pipeline** (ghfc-ngs `wombat_acmg_ruleset`, pywombat's `acmg_*` columns), on the family SNVs/Indels tab.
+  - **An `ACMG (computed)` column**, in every view that shows MOI. Filled badges are the criteria applied without the curator: those pywombat scored (PP3 or BP4 at its calibrated strength, BP7, BA1), `PM2_Supporting` for a variant absent from gnomAD, and `PS2` for a call a curator validated as present and de novo. Outlined badges with a `?` are for the curator to decide: `PVS1?` for a loss-of-function candidate, `PS2?` for a de novo call nobody validated yet, `PM3?` for a second variant of the gene in trans or of unknown phase, `PM4?`, `BP3?`. Hover a badge for the reason. The twelve raw columns are in the column selector, under ACMG. A table built without a ruleset has no such column.
+  - **The diagnostic dialog's checklist comes pre-filled**: the applied criteria are ticked, at the pipeline's strength, and saved as `:computed`; the others are outlined in amber with the reason and left for the curator to tick. Changing a ticked criterion's strength makes it the curator's.
+  - **PS2 follows the validation**: validating a de novo call as present and de novo turns its `PS2?` into `PS2`, and ticks it in the dialog, on any Wombat table, with or without the pipeline's evidence.
+
+### Changed
+- **A variant's `acmg_*` columns are read from one transcript**, the MANE Select one, else the canonical one, else the first row, instead of being joined across transcripts like the other columns.
+
 ## [0.53.0] - 2026-12-09
 
 ### Added

@@ -64,7 +64,7 @@ from genetics_viz.pages.cohort.components.wombat_denovo import (
     render_curation_banner,
     render_denovo_filter,
 )
-from genetics_viz.utils import denovo, freq
+from genetics_viz.utils import acmg_auto, denovo, freq
 from genetics_viz.utils.denovo import DenovoData, DenovoFilter
 from genetics_viz.utils import gene_index
 from genetics_viz.utils.auth import can_write
@@ -1018,6 +1018,7 @@ def _render_table(
                 details=view.diagnostic_details(
                     row, f"Wombat {config_name} ({wf['vep_config']})"
                 ),
+                computed=acmg_auto.read(row),
                 family_id=family_id,
                 variant_key=key,
                 gene=row_data.get("VEP_SYMBOL", ""),

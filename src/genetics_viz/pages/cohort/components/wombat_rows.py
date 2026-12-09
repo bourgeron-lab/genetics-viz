@@ -21,6 +21,7 @@ from genetics_viz.components.validation_loader import (
     load_validation_map,
 )
 from genetics_viz.models import Family
+from genetics_viz.utils import acmg_auto
 from genetics_viz.utils.column_names import (
     apply_width_constraints,
     genomic_sort_key,
@@ -65,6 +66,9 @@ def add_curation_status(
         key, sample_id = variant_key(row), row.get("sample", "")
         add_validation_status_to_row(row, validation_map, key, sample_id)
         add_diagnostic_status_to_row(row, diagnostic_map, key, sample_id)
+        # A validated de novo call applies PS2: the ACMG cell follows a save
+        if "AcmgBadges" in row:
+            acmg_auto.add_acmg_badges(row)
 
 
 def build_rows(
@@ -105,8 +109,11 @@ def build_rows(
             sort=False,
         )
     add_curation_status(rows, data_dir, family_id)
+    with_acmg = acmg_auto.has_columns(df.columns)
     for row in rows:
         add_score_badges(row)
+        if with_acmg:
+            acmg_auto.add_acmg_badges(row)
     # MOI: does each variant fit its gene's mode of inheritance?
     annotate_moi(
         rows,
@@ -187,13 +194,16 @@ def wombat_columns(df_columns: List[str]) -> List[str]:
 
     ``df_columns`` are the aggregated table's. The coordinates are folded into
     Variant; ``n_grouped`` and the ``_`` columns (the picked HGVS, for
-    diagnostics) are not shown. The cohort frequencies (``utils/freq.py``, when
+    diagnostics) are not shown. ``ACMG``, pywombat's evidence in one cell,
+    follows MOI when the table has the ``acmg_*`` columns. The cohort frequencies (``utils/freq.py``, when
     the cohort has them, then the same outside the family) and the variant
     counts come before the curation.
     """
     freq_cols = [c for c in FREQ_COLUMNS + OUT_COLUMNS if c in df_columns]
+    summary = ["ACMG"] if acmg_auto.has_columns(df_columns) else []
     return reorder_columns_by_group(
         ["Variant", "MOI"]
+        + summary
         + [
             col
             for col in df_columns
@@ -216,6 +226,8 @@ _BADGE_COLUMNS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "VEP_SYMBOL": ("gene_badge", "GeneBadges", None),
     "VEP_Gene": ("gene_badge", "VEP_Gene_badges", None),
     "MOI": ("badge_list", "MoiBadges", "_moi_rank"),
+    # pywombat's ACMG evidence: scored criteria, and hints for the curator
+    "ACMG": ("badge_list", "AcmgBadges", "_acmg_points"),
     # The denovo step's evidence (De novo sub-tab)
     "dnm_strict": ("badge_list", "DnmStrictBadges", None),
     "dnm_flags": ("badge_list", "DnmFlagBadges", "_dnm_n_flags"),

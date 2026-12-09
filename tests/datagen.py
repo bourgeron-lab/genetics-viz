@@ -793,6 +793,22 @@ SHANK3_OTHER_TRANSCRIPT = WOMBAT_ROWS[0][: -len(TRANSCRIPT_COLUMNS)] + (
     "ENSP00000414728.2:p.Gly1184Arg", ".", ".", "pathogenic", ".",
 )  # fmt: skip
 
+#: pywombat's ``acmg_*`` columns, for the SHANK3 de novo (PP3 scored, de novo
+#: and absent from gnomAD pointed at) and the KIAA1109 stop (a PVS1 candidate
+#: with a second variant of the gene in trans).
+ACMG_COLUMNS = [
+    "acmg_freq", "acmg_pp3_bp4", "acmg_splice", "acmg_bp7", "acmg_pm4_bp3",
+    "acmg_pvs1", "acmg_denovo", "acmg_partners", "acmg_ruleset", "acmg_criteria",
+    "acmg_points_auto", "acmg_missing",
+]  # fmt: skip
+_ACMG_RULESET = "acmg-svi-2024.1/pywombat-1.9.1"
+ACMG_ROWS = [
+    ("absent", "PP3_Moderate:REVEL=0.81", ".", ".", ".", ".", "de_novo", ".",
+     _ACMG_RULESET, "PP3_Moderate;de_novo", 2, "."),
+    ("rare", ".", ".", ".", ".", "PVS1_candidate:exon=2/8", "inherited_paternal",
+     "chr7:32100000:A:G(trans)", _ACMG_RULESET, "PVS1_candidate", 0, "."),
+]  # fmt: skip
+
 
 def build_wombat_results(data: Path) -> None:
     """Family 1001's Wombat tables (two configs) and the DEMO cohort's two."""
@@ -807,6 +823,13 @@ def build_wombat_results(data: Path) -> None:
         wombat / "1001.rare.vep1.annotated.strict.tsv",
         WOMBAT_COLUMNS,
         WOMBAT_ROWS[:2],
+    )
+    # A config with pywombat's ACMG evidence (utils/acmg_auto.py); the others
+    # have none. Sorted last, so the other sub-tabs are unchanged.
+    write_tsv(
+        wombat / "1001.rare.vep1.annotated.with_acmg.tsv",
+        [*WOMBAT_COLUMNS, *ACMG_COLUMNS],
+        [row + acmg for row, acmg in zip(WOMBAT_ROWS[:2], ACMG_ROWS)],
     )
     # A de novo config: the sample QC of 1001 puts a warning above it. Sorted
     # after "default", so the first sub-tab is unchanged.
