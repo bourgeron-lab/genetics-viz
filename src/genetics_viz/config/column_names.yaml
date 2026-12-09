@@ -468,6 +468,61 @@ seen_cohorts:
   name: "cohorts"
   type: string
   group: "All cohorts"
+# pywombat's ACMG evidence (utils/acmg_auto.py); ACMG is the app's summary cell
+ACMG:
+  name: "ACMG (computed)"
+  type: string
+  group: ""
+  min_width: 160
+acmg_criteria:
+  name: "criteria"
+  type: string
+  group: "ACMG"
+acmg_points_auto:
+  name: "points"
+  type: int
+  group: "ACMG"
+acmg_freq:
+  name: "frequency"
+  type: string
+  group: "ACMG"
+acmg_pp3_bp4:
+  name: "PP3/BP4"
+  type: string
+  group: "ACMG"
+acmg_splice:
+  name: "splice"
+  type: string
+  group: "ACMG"
+acmg_bp7:
+  name: "BP7"
+  type: string
+  group: "ACMG"
+acmg_pm4_bp3:
+  name: "PM4/BP3"
+  type: string
+  group: "ACMG"
+acmg_pvs1:
+  name: "PVS1"
+  type: string
+  group: "ACMG"
+acmg_denovo:
+  name: "inheritance"
+  type: string
+  group: "ACMG"
+acmg_partners:
+  name: "partners"
+  type: string
+  group: "ACMG"
+  min_width: 220
+acmg_ruleset:
+  name: "ruleset"
+  type: string
+  group: "ACMG"
+acmg_missing:
+  name: "missing"
+  type: string
+  group: "ACMG"
 # De novo sub-tab: the denovo step's evidence (utils/denovo.py)
 dnm_strict:
   name: "strict"
