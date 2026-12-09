@@ -404,3 +404,127 @@ def test_by_step_parses_defensively():
     )
     assert list(parsed) == ["c"] and not parsed["c"].last.completion.measured
     assert parsed["c"].last_success is None
+
+
+# --- a project parameters file beside cohorts/ --------------------------------------------
+
+
+def _project(tmp_path, project_text, cohort_text):
+    """<tmp>/PROJ/PROJ.params.yml and <tmp>/PROJ/cohorts/C/C.params.yml."""
+    cohort_dir = tmp_path / "PROJ" / "cohorts" / "C"
+    cohort_dir.mkdir(parents=True)
+    project_file = tmp_path / "PROJ" / "PROJ.params.yml"
+    if project_text is not None:
+        project_file.write_text(project_text)
+    params_file = cohort_dir / "C.params.yml"
+    params_file.write_text(cohort_text)
+    pp.clear_params_cache()
+    cs.clear_sha_cache()
+    return project_file, params_file
+
+
+def test_project_params_are_read_with_the_cohorts_as_one(tmp_path):
+    project_file, params_file = _project(
+        tmp_path,
+        "mito_label: mt_v1\ncnv_panel_dir: /p/v1\nwombat_acmg_ruleset: project\n"
+        "resources:\n  PYWOMBAT: {memory: 9.GB}\n",
+        "cohort_name: C\nsteps: [wombat, mito]\nwombat_acmg_ruleset: cohort\n"
+        "resources:\n  GLNEXUS_FAMILY: {cpus: 2}\n",
+    )
+    assert pp.find_project_params_file(params_file) == project_file
+    params = pp.load_params(params_file)
+    # The project's keys, the cohort's over them
+    assert params["mito_label"] == "mt_v1" and params["cnv_panel_dir"] == "/p/v1"
+    assert params["wombat_acmg_ruleset"] == "cohort"
+    assert pp.get_requested_steps(params) == ["wombat", "mito"]
+    # resources: the project's block apart, as the workflow reads it
+    assert params["project_resources"] == {"PYWOMBAT": {"memory": "9.GB"}}
+    assert params["resources"] == {"GLNEXUS_FAMILY": {"cpus": 2}}
+    # One file alone is still readable
+    assert "mito_label" not in pp.load_params_file(params_file)
+
+    # An edit of the project file is picked up without clearing anything
+    project_file.write_text("mito_label: mt_v2\n")
+    assert pp.load_params(params_file)["mito_label"] == "mt_v2"
+
+
+def test_without_a_project_file_the_cohort_file_is_read_alone(tmp_path):
+    _, params_file = _project(tmp_path, None, "cohort_name: C\nmito_label: own\n")
+    assert pp.find_project_params_file(params_file) is None
+    assert pp.load_params(params_file) == {"cohort_name": "C", "mito_label": "own"}
+    # A parameters file that is not under cohorts/ has no project
+    loose = tmp_path / "loose.params.yml"
+    loose.write_text("steps: [wombat]\n")
+    assert pp.find_project_params_file(loose) is None
+    assert pp.find_project_params_file(None) is None
+
+
+def test_params_drift_with_two_sources(tmp_path):
+    project_file, params_file = _project(
+        tmp_path, "mito_label: mt_v1\n", "cohort_name: C\n"
+    )
+    sources = {
+        "project": cs.sha256_file(project_file),
+        "cohort": cs.sha256_file(params_file),
+    }
+    effective_sha = "e" * 64  # of the file the launcher wrote: not on this side
+    assert cs.params_drift(effective_sha, sources, params_file) == "unchanged"
+    assert cs.params_drift(effective_sha, sources, None) == "unknown"
+
+    # Either file edited is a change
+    project_file.write_text("mito_label: mt_v2\n")
+    cs.clear_sha_cache()
+    assert cs.params_drift(effective_sha, sources, params_file) == "changed"
+    project_file.write_text("mito_label: mt_v1\n")
+    params_file.write_text("cohort_name: C\nsteps: [mito]\n")
+    cs.clear_sha_cache()
+    assert cs.params_drift(effective_sha, sources, params_file) == "changed"
+
+    # The project file gone since the run read it
+    project_file.unlink()
+    assert cs.params_drift(effective_sha, sources, params_file) == "changed"
+
+    # A run on one file is compared as before
+    one = cs.sha256_file(params_file)
+    assert cs.params_drift(one, None, params_file) == "unchanged"
+    assert cs.params_drift("0" * 64, None, params_file) == "changed"
+
+
+def test_params_sources_are_read_from_the_record(tmp_path):
+    record = {
+        "schema_version": 1,
+        "last_run": {
+            "status": "success",
+            "params_file": {
+                "path": "/runs/C/C.effective.params.yml",
+                "sha256": "e" * 64,
+            },
+            "params_sources": {
+                "project": {"path": "/d/PROJ.params.yml", "sha256": "a" * 64},
+                "cohort": {"path": "/d/cohorts/C/C.params.yml", "sha256": "b" * 64},
+            },
+        },
+        "last_run_by_step": {
+            "wombat": {
+                "last": {
+                    "status": "success",
+                    "params_sha256": "e" * 64,
+                    "params_sources_sha256": {"project": "a" * 64, "cohort": "b" * 64},
+                },
+                "last_success": None,
+            },
+            "mito": {"last": {"status": "success", "params_sha256": "c" * 64}},
+        },
+    }
+    state = write_state(tmp_path, record)
+    assert state.last_run.params_sources == {"project": "a" * 64, "cohort": "b" * 64}
+    assert state.by_step["wombat"].last.params_sources == {
+        "project": "a" * 64,
+        "cohort": "b" * 64,
+    }
+    # A step last run on one parameters file has none
+    assert state.by_step["mito"].last.params_sources is None
+
+    # Half a pair is no pair
+    record["last_run"]["params_sources"] = {"project": {"sha256": "a" * 64}}
+    assert write_state(tmp_path, record).last_run.params_sources is None

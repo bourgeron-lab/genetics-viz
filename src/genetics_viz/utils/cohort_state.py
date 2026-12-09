@@ -163,6 +163,10 @@ class RunRecord:
     pedigree_individuals: Optional[int] = None
     params_path: Optional[str] = None
     params_sha256: Optional[str] = None
+    #: ``params_sources``: the checksums of the project file and of the cohort
+    #: file a run read as one (``{"project": sha, "cohort": sha}``). None for a
+    #: run on one parameters file, which ``params_sha256`` is then the checksum of.
+    params_sources: Optional[Dict[str, str]] = None
     #: ``launch.slurm_job_id``: the job that ran Nextflow, for a ``--submit`` run.
     slurm_job_id: Optional[str] = None
     steps_requested: List[str] = field(default_factory=list)
@@ -223,6 +227,8 @@ class StepRun:
     outputs_may_be_incomplete: bool = False
     pedigree_sha256: Optional[str] = None
     params_sha256: Optional[str] = None
+    #: As :attr:`RunRecord.params_sources` (``params_sources_sha256`` of the entry).
+    params_sources: Optional[Dict[str, str]] = None
     completion: Optional[StepCompletion] = None
 
 
@@ -395,6 +401,7 @@ def _parse_record(raw: Any) -> Optional[RunRecord]:
         pedigree_individuals=_parse_int(pedigree.get("individuals")),
         params_path=_as_str(params.get("path")),
         params_sha256=_as_str(params.get("sha256")),
+        params_sources=_parse_params_sources(raw.get("params_sources")),
         slurm_job_id=_as_str(launch.get("slurm_job_id")),
         steps_requested=steps,
         completion_measured=str(raw.get("completion_measured") or ""),
@@ -421,8 +428,28 @@ def _parse_step_run(raw: Any, step: str) -> Optional[StepRun]:
         outputs_may_be_incomplete=bool(raw.get("outputs_may_be_incomplete")),
         pedigree_sha256=_as_str(raw.get("pedigree_sha256")),
         params_sha256=_as_str(raw.get("params_sha256")),
+        params_sources=_parse_params_sources(raw.get("params_sources_sha256")),
         completion=completion,
     )
+
+
+def _parse_params_sources(raw: Any) -> Optional[Dict[str, str]]:
+    """The two parameters files of a run as ``{"project": sha, "cohort": sha}``.
+
+    ``params_sources`` of a run record gives ``{path, sha256}`` for each;
+    ``params_sources_sha256`` of a per-step entry the checksum alone. None unless
+    both are there: a run on one parameters file has neither.
+    """
+    if not isinstance(raw, dict):
+        return None
+    out: Dict[str, str] = {}
+    for kind in ("project", "cohort"):
+        value = raw.get(kind)
+        sha = value.get("sha256") if isinstance(value, dict) else value
+        if not isinstance(sha, str) or not sha:
+            return None
+        out[kind] = sha
+    return out
 
 
 def _parse_by_step(raw: Any) -> Optional[Dict[str, StepRuns]]:
@@ -454,6 +481,7 @@ def _step_run_of(record: RunRecord, step: str) -> StepRun:
         outputs_may_be_incomplete=record.outputs_may_be_incomplete,
         pedigree_sha256=record.pedigree_sha256,
         params_sha256=record.params_sha256,
+        params_sources=record.params_sources,
         completion=record.completion.get(step),
     )
 
@@ -681,6 +709,38 @@ def file_drift(recorded_sha: Optional[str], local_path: Optional[Path]) -> Drift
     return "unchanged" if local_sha == recorded_sha else "changed"
 
 
+def params_drift(
+    recorded_sha: Optional[str],
+    recorded_sources: Optional[Dict[str, str]],
+    params_file: Optional[Path],
+) -> Drift:
+    """Have the parameters been edited since a run read them?
+
+    A run of a project with a parameters file of its own read two files as one,
+    and recorded the checksum of each (``recorded_sources``): the parameters are
+    unchanged when neither the project's file nor the cohort's has changed. Its
+    ``recorded_sha`` is then of the effective file the launcher wrote, which is
+    not on this side. A run on one file recorded that file's checksum.
+    """
+    if recorded_sources is None:
+        return file_drift(recorded_sha, params_file)
+    if params_file is None:
+        return "unknown"
+    from .pipeline_params import find_project_params_file
+
+    project_file = find_project_params_file(params_file)
+    if project_file is None:
+        # The run read a project file that is no longer there
+        return "changed"
+    drifts = (
+        file_drift(recorded_sources.get("project"), project_file),
+        file_drift(recorded_sources.get("cohort"), params_file),
+    )
+    if "changed" in drifts:
+        return "changed"
+    return "unknown" if "unknown" in drifts else "unchanged"
+
+
 def clear_sha_cache() -> None:
     """Drop every cached file checksum."""
     _sha_cache.clear()
@@ -840,8 +900,10 @@ def step_drift(
         run = runs.last_success or runs.last
         if run is None:
             continue
-        out[step] = file_drift(
-            run.params_sha256 if params else run.pedigree_sha256, local_path
+        out[step] = (
+            params_drift(run.params_sha256, run.params_sources, local_path)
+            if params
+            else file_drift(run.pedigree_sha256, local_path)
         )
     return out
 

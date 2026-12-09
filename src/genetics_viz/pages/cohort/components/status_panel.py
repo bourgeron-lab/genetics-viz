@@ -19,6 +19,7 @@ from genetics_viz.utils.cohort_state import (
     clear_sha_cache,
     clear_state_cache,
     file_drift,
+    params_drift,
     format_duration,
     format_timestamp,
     read_cohort_state,
@@ -158,7 +159,13 @@ def _render_drift(cohort: Any, state: CohortState) -> None:
         if state.last_run is None:
             return
         pedigree = {"": file_drift(state.last_run.pedigree_sha256, pedigree_file)}
-        params = {"": file_drift(state.last_run.params_sha256, params_file)}
+        params = {
+            "": params_drift(
+                state.last_run.params_sha256,
+                state.last_run.params_sources,
+                params_file,
+            )
+        }
     else:
         pedigree = step_drift(state, pedigree_file)
         params = step_drift(state, params_file, params=True)
