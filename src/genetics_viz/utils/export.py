@@ -34,6 +34,7 @@ INTERNAL_KEYS = {
     "GeneBadges",
     "VEP_Gene_badges",
     "MoiBadges",
+    "AcmgBadges",
     "_moi_rank",
     "_genetrek_url",
     "Diagnostic_badge",

@@ -34,6 +34,11 @@ PICKED_HGVS_COLUMNS = {
     "_hgvsp": "VEP_HGVSp",
 }
 
+#: pywombat's ACMG evidence (``acmg_*``, :mod:`genetics_viz.utils.acmg_auto`).
+#: Each row's criteria are those of its transcript, so the columns are taken
+#: together from one row, never joined (see :func:`aggregate_by_variant`).
+ACMG_PREFIX = "acmg_"
+
 _EMPTY = ("", ".", "-")
 
 
@@ -73,13 +78,30 @@ def aggregate_by_variant(df: pl.DataFrame) -> pl.DataFrame:
     transcript, so the :data:`PICKED_HGVS_COLUMNS` are taken first, from one
     row: the MANE Select transcript's, else the canonical one's. They are
     absent when the table has no ``VEP_HGVSc``.
+
+    The ``acmg_*`` columns are taken from one row too, the same one (else the
+    first): PP3 on one transcript and BP4 on another would otherwise read as
+    one variant's criteria, with two point sums.
     """
     pick = "VEP_HGVSc" in df.columns
+    acmg_cols = [c for c in df.columns if c.startswith(ACMG_PREFIX)]
+    if acmg_cols:
+        df = df.with_columns(_pick_rank(df.columns).alias("_acmg_rank"))
     exprs = [pl.len().alias("n_grouped")]
     for col in df.columns:
-        if col in GROUPING_COLUMNS:
+        if col in GROUPING_COLUMNS or col == "_acmg_rank":
             continue
         value = pl.col(col).cast(pl.Utf8)
+        if col in acmg_cols:
+            exprs.append(
+                pl.when(value.is_in(_EMPTY))
+                .then(None)
+                .otherwise(value)
+                .sort_by("_acmg_rank", nulls_last=True)
+                .first()
+                .alias(col)
+            )
+            continue
         exprs.append(
             value.filter(value.is_not_null() & (value != "") & (value != "."))
             .unique(maintain_order=True)

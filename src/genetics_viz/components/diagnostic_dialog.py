@@ -14,7 +14,7 @@ from genetics_viz.components.diagnostic_loader import (
     save_diagnostic_entry,
     update_diagnostic_ignore_status,
 )
-from genetics_viz.utils import acmg
+from genetics_viz.utils import acmg, acmg_auto
 from genetics_viz.utils.diagnostic_badges import (
     UNCERTAIN,
     VERDICTS,
@@ -39,6 +39,7 @@ def show_diagnostic_dialog(
     diagnostic_file: Path,
     on_save_callback: Optional[Callable[[str], None]] = None,
     details: Optional[Mapping[str, str]] = None,
+    computed: Optional[acmg_auto.Computed] = None,
 ) -> None:
     """Show a lightweight diagnostic review dialog.
 
@@ -56,6 +57,9 @@ def show_diagnostic_dialog(
         details: The variant's snapshot from the table row
             (:mod:`genetics_viz.utils.diagnostic_snapshot`), saved with the
             diagnostic and shown under the summary. ``None`` saves none.
+        computed: pywombat's ACMG evidence for the row
+            (:func:`genetics_viz.utils.acmg_auto.read`): its scored criteria
+            come ticked in the checklist, the others are pointed at.
     """
     with (
         ui.dialog().props("full-width") as dialog,
@@ -150,7 +154,9 @@ def show_diagnostic_dialog(
                             diagnostic_select.value = computed
                         override_note.refresh()
 
-                    checklist = AcmgChecklist(on_change=follow_criteria)
+                    checklist = AcmgChecklist(
+                        on_change=follow_criteria, computed=computed
+                    )
                     checklist.render()
 
                 @ui.refreshable
@@ -166,6 +172,10 @@ def show_diagnostic_dialog(
                         ).classes("text-xs text-amber-800").mark("acmg-override")
 
                 override_note()
+                # Criteria ticked for the curator set the class from the start
+                # (after the note exists: the select's change refreshes it)
+                if checklist is not None and checklist.computed:
+                    diagnostic_select.value = checklist.computed
 
             # ---- History ----
             history_container = ui.column().classes("w-full")
