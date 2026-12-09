@@ -22,6 +22,7 @@ from genetics_viz.models import is_dummy_id
 from genetics_viz.utils import mito_curation as mc
 from genetics_viz.utils.auth import can_write, get_current_user
 from genetics_viz.utils.data import get_static_prefix
+from genetics_viz.utils import mito_annotation as ma
 from genetics_viz.utils.mito import (
     MitoFamily,
     status_info,
@@ -193,6 +194,7 @@ def show_mt_dialog(
                 "text-base font-semibold text-blue-700"
             )
             _render_evidence(rows)
+            _render_annotation(family, pos, ref, alt)
             _render_igv(data_dir, family, sample, pos, parents)
             _render_validation(
                 data_dir, family_id, family.label, sample, pos, ref, alt, own,
@@ -222,6 +224,48 @@ def _render_evidence(rows: List[Dict[str, Any]]) -> None:
         "Levels are allele fractions on chrM; a member with no call has its level"
         " read from the allele counts (not called)."
     ).classes("text-xs text-gray-500")
+
+
+def _render_annotation(family: MitoFamily, pos: int, ref: str, alt: str) -> None:
+    """The annotation bundle's evidence for the allele, and links out.
+
+    The links (MITOMAP, ClinVar by ``clinvar_id``, gnomAD) are shown whether or
+    not the table is annotated; the evidence only when it is. Values as the
+    step wrote them: no classification.
+    """
+    raw = next(
+        (
+            r
+            for r in family.transmission
+            if r.get("pos") == pos and r.get("ref") == ref and r.get("alt") == alt
+        ),
+        {"pos": pos, "ref": ref, "alt": alt},
+    )
+    pairs = ma.summary(raw)
+    with ui.column().classes("w-full gap-1").mark("mt-annotation-card"):
+        ui.label("Evidence from the annotation bundle").classes(
+            "text-base font-semibold text-blue-700 mt-2"
+        )
+        if pairs:
+            with ui.grid(columns="auto 1fr").classes("gap-x-4 gap-y-0 text-sm"):
+                for label, value in pairs:
+                    ui.label(label).classes("text-gray-600")
+                    ui.label(value)
+        else:
+            ui.label(
+                "The step's tables carry no annotation (the project parameter"
+                " mito_annotation is not set for this run)."
+            ).classes("text-sm text-gray-500 italic")
+        with ui.row().classes("items-center gap-3"):
+            for link in ma.links(pos, ref, alt, raw):
+                slug = link["label"].split()[0].lower()
+                ui.link(link["label"], link["href"], new_tab=True).classes(
+                    "text-sm"
+                ).mark(f"mt-link-{slug}")
+        ui.label(
+            "Evidence only, not a classification. MITOMAP opens its allele search"
+            " at the position."
+        ).classes("text-xs text-gray-500")
 
 
 def _render_igv(

@@ -23,6 +23,10 @@ Display rules (approved 2026-12-08):
   are greyed (``muted``);
 - every heteroplasmy of a ``CELL_LINE``, ``CONTAMINATED`` or ``HYPERMUTATED``
   sample is greyed, with the status shown;
+- an allele listed by MITOMAP (``Cfrm``) or ClinVar (P/LP, 2 stars or more)
+  is shown at the ``LOW`` tier too, toggle off: a low level in blood can hide
+  a higher one in other tissues (needs the annotation bundle's columns,
+  :mod:`genetics_viz.utils.mito_annotation`);
 - nothing is worded as pathogenic or reportable: no return-of-findings policy.
 """
 
@@ -35,6 +39,8 @@ import polars as pl
 import yaml
 
 from .ancestry import NULL_VALUES
+from .mito_annotation import STRING_COLUMNS as ANNOTATION_STRING_COLUMNS
+from .mito_annotation import evidence_fields, is_listed
 from .pipeline_params import load_params
 from .sharding import get_family_path, get_sample_path
 from .tsv import find_labels, read_tsv_or_none
@@ -106,7 +112,7 @@ _STRING_COLUMNS = {
     "sibling_mismatch", "ref", "alt", "variant_type", "region", "gene",
     "locus_class", "tier", "gatk_filter", "flags", "sample_status", "called",
     "transmission", "transmission_flags", "founder", "reason",
-}  # fmt: skip
+} | ANNOTATION_STRING_COLUMNS  # fmt: skip
 
 _INT_COLUMNS = {
     "pos", "alt_reads", "depth", "n_hom", "n_het", "n_low", "n_below_floor",
@@ -242,6 +248,18 @@ def _float(value: Any) -> Optional[float]:
 def is_hidden_tier(tier: Optional[str], show_low: bool) -> bool:
     """Whether a row of this tier is left out (``LOW`` while the toggle is off)."""
     return not show_low and (tier or "") in HIDDEN_TIERS
+
+
+#: The tier tooltip of a ``LOW`` row shown with the toggle off.
+LISTED_LOW_HELP = (
+    "Shown though LOW: listed by MITOMAP (Cfrm) or ClinVar (P/LP, 2 stars or more)."
+    " A low level in blood can hide a higher one in other tissues."
+)
+
+
+def _hidden(row: Dict[str, Any], show_low: bool) -> bool:
+    """A hidden tier's row, unless the allele is listed (MITOMAP/ClinVar)."""
+    return is_hidden_tier(row.get("tier"), show_low) and not is_listed(row)
 
 
 def muted_reasons(
@@ -526,12 +544,10 @@ def transmission_rows(
     wanted = set(members) if members is not None else None
     rows = [r for r in rows if wanted is None or r.get("sample") in wanted]
     if not show_low:
-        kept = {_allele(r) for r in rows if r.get("tier") in ("HOM", "HET")}
-        rows = [
-            r
-            for r in rows
-            if not is_hidden_tier(r.get("tier"), show_low) and _allele(r) in kept
-        ]
+        kept = {
+            _allele(r) for r in rows if r.get("tier") in ("HOM", "HET") or is_listed(r)
+        }
+        rows = [r for r in rows if not _hidden(r, show_low) and _allele(r) in kept]
     out = []
     for r in rows:
         reasons = muted_reasons(r, None, "transmission_flags")
@@ -542,6 +558,11 @@ def transmission_rows(
         validation = validations.get((r.get("sample") or "", key))
         verdict = diagnostics.get((r.get("sample") or "", key), "")
         badges = flag_badges(r.get("flags"), r.get("transmission_flags"))
+        tier_help = (
+            LISTED_LOW_HELP
+            if not show_low and is_hidden_tier(r.get("tier"), False)
+            else ""
+        )
         out.append(
             {
                 "key": f"{r.get('sample')}|{_allele(r)}",
@@ -555,7 +576,7 @@ def transmission_rows(
                 "locus_class": r.get("locus_class") or "",
                 "sample": r.get("sample") or "",
                 "tier": tier["label"],
-                "tier_badges": _badge(tier),
+                "tier_badges": _badge(tier, tier_help),
                 "_tier": r.get("tier") or "",
                 "level": percent(r.get("level")),
                 "_level": _float(r.get("level")) or 0.0,
@@ -583,6 +604,7 @@ def transmission_rows(
                 "diagnostic_badges": diagnostic_badge(verdict),
                 "note": "; ".join(reasons),
                 "_muted": bool(reasons),
+                **evidence_fields(r),
             }
         )
     out.sort(key=lambda r: (r["_pos"], r["variant"], r["sample"]))
@@ -738,7 +760,8 @@ def site_rows(
     """The cohort sites table, filtered.
 
     With ``show_low`` off, a site seen only at the ``LOW`` tier (no homoplasmy
-    nor heteroplasmy above it) is left out. ``gene`` matches the gene or the
+    nor heteroplasmy above it) is left out, unless it is listed (MITOMAP
+    ``Cfrm``, ClinVar P/LP with 2 stars or more). ``gene`` matches the gene or the
     position (``MT-ND1``, ``3243``), ``region`` and ``locus_class`` exactly
     (``tRNA`` also matches ``tRNA,tRNA``-style pairs).
     """
@@ -746,9 +769,11 @@ def site_rows(
     out = []
     for r in sites:
         hom, het = r.get("hom_ac") or 0, r.get("het_ac") or 0
-        if not show_low and not hom and not het:
+        listed = is_listed(r)
+        if not show_low and not hom and not het and not listed:
             continue
-        if heteroplasmic_only and not het and not (show_low and r.get("low_ac")):
+        low_shown = show_low or listed
+        if heteroplasmic_only and not het and not (low_shown and r.get("low_ac")):
             continue
         if (
             query
@@ -786,6 +811,7 @@ def site_rows(
                 "flags_badges": flag_badges(r.get("flags")),
                 "note": "; ".join(reasons),
                 "_muted": bool(reasons),
+                **evidence_fields(r),
             }
         )
     out.sort(key=lambda r: (r["_pos"], r["variant"]))
@@ -953,7 +979,7 @@ def cohort_denovo_rows(
         fid, sample = r.get("family_id") or "", r.get("sample") or ""
         if keys is not None and (fid, sample) not in keys:
             continue
-        if is_hidden_tier(r.get("tier"), show_low):
+        if _hidden(r, show_low):
             continue
         (row,) = transmission_rows(
             [r], show_low=True, validations=by_fid_v.get(fid),

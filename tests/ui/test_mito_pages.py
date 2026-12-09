@@ -306,3 +306,18 @@ async def test_mt_curation_in_the_panel_and_the_pages(user, monkeypatch, data_di
         assert any(
             r.get("Variant") == "chrM:4216:T:C" and r.get("Type") == "MT" for r in rows
         ), path
+
+
+async def test_without_annotation_nothing_is_drawn(user, monkeypatch, data_dir):
+    """The plain tables: no controls, no Evidence columns; the dialog still links."""
+    await login(user, "curator")
+    tables = capture_tables(monkeypatch)
+    await user.open("/cohort/DEMO/family/1001?tab=mt")
+    await user.should_see(marker="mt-members", retries=50)
+    await user.should_not_see(marker="mt-annotation")
+    table = await _latest(tables, "transmission")
+    assert not [r for r in table["rows"] if r["variant"] == "m.3243A>G"]
+    await _open_review(user, tables, "m.5460G>A", "S3")
+    await user.should_see("The step's tables carry no annotation")
+    await user.should_see(marker="mt-link-gnomad")
+    await user.should_not_see(marker="mt-link-clinvar")

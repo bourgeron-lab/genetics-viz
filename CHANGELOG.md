@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Evidence on the MT tabs** (ghfc-ngs `mito` step with `mito_annotation` set, ghfc-ngs#117): the family transmission table and the cohort sites and de novo tables gain an "Evidence" column group, hidden until "Evidence columns" is on: consequence and amino-acid change, gnomAD and HelixMTdb frequencies (homoplasmic and heteroplasmic), MITOMAP status and disease, ClinVar significance and stars, APOGEE 2, MitoTIP, MLC, and links to MITOMAP, ClinVar and gnomAD.
+  - **Filters**: "Listed only" (MITOMAP Cfrm, or ClinVar Pathogenic or Likely pathogenic with 2 stars or more), "Rare in gnomAD" (homoplasmic and heteroplasmic AF under 0.5%) and "Predictor past cut-off" (APOGEE 2 > 0.5 for a missense, HmtVar ≥ 0.35 when the bundle has it, MitoTIP > 12.66, MLC ≥ 0.75, GREGoR's). Every cut-off is shown and editable.
+  - **A listed allele is shown at the LOW tier** with "Show LOW tier" off: a low level in blood can hide a higher one in other tissues.
+  - The review dialog lists the allele's evidence and links out.
+  - Evidence only: no classification, nothing in the family report. Tables written without the bundle show as before.
+
 ## [0.54.0] - 2026-12-09
 
 ### Added

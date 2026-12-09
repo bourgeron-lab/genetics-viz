@@ -19,6 +19,7 @@ from nicegui import ui
 
 from genetics_viz.components.download_button import Download, download_button
 from genetics_viz.components.mt_dialog import show_mt_dialog
+from genetics_viz.components.mt_evidence import render_evidence_controls
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.utils.auth import can_write
 from genetics_viz.utils.export import export_filename, rows_to_tsv
@@ -34,6 +35,13 @@ from genetics_viz.utils.mito import (
     percent,
     probe_family_mito,
     transmission_rows,
+)
+from genetics_viz.utils.mito_annotation import (
+    EvidenceFilter,
+    evidence_columns,
+    export_columns,
+    has_annotation,
+    has_hmtvar,
 )
 from genetics_viz.utils.mito_curation import family_curation, parse_review_link
 
@@ -78,8 +86,11 @@ TRANSMISSION_COLUMNS: List[Dict[str, Any]] = [
 ]  # fmt: skip
 
 
-def table_columns(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The columns, a multiselect in the header of each category column."""
+def table_columns(
+    rows: List[Dict[str, Any]], evidence: Optional[List[Dict[str, Any]]] = None
+) -> List[Dict[str, Any]]:
+    """The columns, a multiselect in the header of each category column, and
+    the Evidence group last when shown."""
     out = []
     for column in TRANSMISSION_COLUMNS:
         if column["id"] in FAMILY_FILTER_FIELDS:
@@ -92,7 +103,7 @@ def table_columns(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 },
             }
         out.append(column)
-    return out
+    return out + list(evidence or [])
 
 
 _EXPORT_COLUMNS = [
@@ -177,6 +188,10 @@ def render_mt_tab(
         "filters": {k: list(v) for k, v in DEFAULT_FAMILY_FILTERS.items()},
         "curation": ({}, {}),
         "table": None,
+        "evidence": EvidenceFilter(),
+        # Whether the transmission table carries the annotation bundle's columns.
+        "annotated": False,
+        "hmtvar": False,
     }
 
     def all_rows() -> List[Dict[str, Any]]:
@@ -192,8 +207,17 @@ def render_mt_tab(
             diagnostics=verdicts,
         )
 
+    def filtered(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The header filters, then the evidence filters."""
+        return state["evidence"].apply(apply_filters(rows, state["filters"]))
+
     def shown() -> List[Dict[str, Any]]:
-        return apply_filters(all_rows(), state["filters"])
+        return filtered(all_rows())
+
+    def shown_evidence() -> List[Dict[str, Any]]:
+        if not (state["annotated"] and state["evidence"].show):
+            return []
+        return evidence_columns(state["hmtvar"])
 
     # The review dialog hangs here, outside the refreshable sections.
     review_anchor = ui.element("div")
@@ -231,7 +255,8 @@ def render_mt_tab(
         open_review(row["sample"], pos, row.get("_ref") or "", row.get("_alt") or "")
 
     def build_export() -> str:
-        return rows_to_tsv(shown(), _EXPORT_COLUMNS)
+        extra = export_columns(state["hmtvar"]) if shown_evidence() else []
+        return rows_to_tsv(shown(), _EXPORT_COLUMNS + extra)
 
     with ui.card().classes("w-full"):
         with ui.row().classes("items-center gap-2 w-full"):
@@ -281,6 +306,19 @@ def render_mt_tab(
             ).mark("mt-show-low")
 
         @ui.refreshable
+        def evidence_controls() -> None:
+            if not state["annotated"]:
+                return
+            render_evidence_controls(
+                state["evidence"],
+                body.refresh,
+                hmtvar=state["hmtvar"],
+                mark="mt-annotation",
+            )
+
+        evidence_controls()
+
+        @ui.refreshable
         def body() -> None:
             if state["loading"]:
                 with ui.row().classes("items-center gap-2 p-4"):
@@ -298,7 +336,7 @@ def render_mt_tab(
                     "text-gray-500 italic text-sm"
                 )
                 return
-            rows = apply_filters(every, state["filters"])
+            rows = filtered(every)
             count = ui.label("").classes("text-xs text-gray-600").mark("mt-count")
 
             def show_count(n: int) -> None:
@@ -306,20 +344,21 @@ def render_mt_tab(
                     f"{n} of {len(every)} rows"
                     + (" (header filters: coding region, PASS or not called by default)"
                        if state["filters"] == DEFAULT_FAMILY_FILTERS else "")
+                    + (" · evidence filters on" if state["evidence"].active else "")
                 )  # fmt: skip
 
             show_count(len(rows))
 
             def on_filter(e: Dict[str, Any]) -> None:
                 state["filters"] = dict(e.get("filters") or {})
-                kept = apply_filters(every, state["filters"])
+                kept = filtered(every)
                 if state["table"] is not None:
                     state["table"].update_data(kept)
                 show_count(len(kept))
 
             with ui.element("div").classes("w-full").mark("mt-transmission"):
                 state["table"] = DataTable(
-                    columns=table_columns(every),
+                    columns=table_columns(every, shown_evidence()),
                     rows=rows,
                     row_key="key",
                     pagination={"rowsPerPage": 25},
@@ -335,12 +374,21 @@ def render_mt_tab(
                 " sample, or a class the step made uncertain (doubtful call, child"
                 " or mother not OK; hover a flag for why). Levels from the counts"
                 " (not called) have no filter. Nothing here is a classification."
+                + (
+                    " Evidence is the step's annotation bundle as written; the"
+                    " filters and cut-offs are the app's. An allele listed by MITOMAP"
+                    " (Cfrm) or ClinVar (P/LP, 2 stars or more) is shown at the LOW"
+                    " tier too."
+                    if state["annotated"]
+                    else ""
+                )
             ).classes("text-xs text-gray-500")
 
         body()
 
     def refresh() -> None:
         strip.refresh()
+        evidence_controls.refresh()
         body.refresh()
 
     async def load() -> None:
@@ -357,6 +405,9 @@ def render_mt_tab(
             )
             data, curation = None, ({}, {})
         state.update(data=data, loading=False, curation=curation)
+        transmission = data.transmission if data is not None else []
+        state["annotated"] = has_annotation(transmission)
+        state["hmtvar"] = has_hmtvar(transmission)
         state["label"] = data.label if data is not None else None
         provenance.text = f"mito step · {data.label}" if data is not None else ""
         refresh()
