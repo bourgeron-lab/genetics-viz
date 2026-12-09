@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-09
+
 ### Added
 - **Project parameters file**: a ghfc-ngs project can say what its cohorts share once, in `<PROJECT>.params.yml` beside `cohorts/`, read with each cohort's own file as one. The app now reads the two the same way: a label or a path the project file holds (`mito_label`, `cnv_panel_dir`, the WisecondorX settings of the family report) is found whichever file says it, and the Parameters tab shows the project's file, then the cohort's. "Parameters edited since the last run" compares both files with the checksums the run recorded for each (`params_sources`); a run on one parameters file is compared as before. A cohort whose project has no such file is unchanged.
 
