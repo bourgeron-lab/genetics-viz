@@ -2718,6 +2718,7 @@ MITO_LOCI = {
     9150: ("A", "G", "snv", "coding", "MT-ATP6", "protein"),
     13708: ("G", "A", "snv", "coding", "MT-ND5", "protein"),
     15326: ("A", "G", "snv", "coding", "MT-CYB", "protein"),
+    3243: ("A", "G", "snv", "coding", "MT-TL1", "tRNA"),
 }
 
 #: The transmission tables, both families: (pos, sample, called, tier, level,
@@ -2750,6 +2751,10 @@ MITO_TRANSMISSION = [
     # A LOW-tier call only: hidden until the toggle is on.
     (16129, "S3", "yes", "LOW", 0.03, "PASS", ".", "uncertain", "."),
     (16129, "S2", "no", "not_called", 0.001, ".", ".", ".", "."),
+    # A LOW-tier call at a site the annotation lists (MITOMAP Cfrm, ClinVar
+    # P 2 stars): shown though LOW once the tables are annotated.
+    (3243, "S3", "yes", "LOW", 0.04, "PASS", ".", "uncertain", "."),
+    (3243, "S2", "no", "not_called", 0.002, ".", ".", ".", "."),
     # MTQ: the cell-line mother's heteroplasmy, absent in both children.
     (15326, "MQ2", "yes", "HET", 0.40, "PASS", ".", ".", "."),
     (15326, "MQ3", "no", "not_called", 0.0, ".", ".", "uncertain", "mother_not_ok"),
@@ -2775,6 +2780,7 @@ MITO_SITES = {
     13708: (2, 0, 2, 0, 0.15, 0, 0, "."),
     15326: (1, 0, 1, 0, 0.40, 0, 1, "."),
     16129: (1, 0, 0, 1, ".", 0, 0, "."),
+    3243: (1, 0, 0, 1, ".", 0, 0, "."),
 }
 MITO_FOUNDERS = 6
 
@@ -2852,10 +2858,75 @@ def _mito_transmission_rows(fid: str) -> List[List]:
     return rows
 
 
-def add_mito(data: Path, cohort: Optional[str] = "DEMO") -> None:
+#: The annotation bundle's columns (ghfc-ngs#117), appended after the
+#: transmission and sites tables' own when ``mito_annotation`` is set.
+MITO_ANNOTATION_COLUMNS = [
+    "consequence", "codon_change", "aa_change", "gnomad_an", "gnomad_ac_hom",
+    "gnomad_af_hom", "gnomad_ac_het", "gnomad_af_het", "gnomad_max_hl",
+    "gnomad_filters", "helix_ac_hom", "helix_af_hom", "helix_ac_het",
+    "helix_af_het", "helix_max_arf", "mitomap_genbank_af", "mitomap_status",
+    "mitomap_disease", "mitomap_homoplasmy", "mitomap_heteroplasmy",
+    "clinvar_id", "clinvar_sig", "clinvar_stars", "clinvar_disease",
+    "apogee2_score", "apogee2_class", "mitotip_score", "mitotip_quartile",
+    "pon_mt_trna_prediction", "pon_mt_trna_probability", "mlc_score",
+    "mlc_mod", "phylotree_marker",
+]  # fmt: skip
+
+#: Invented evidence per position (the rest ``.``), shaped as the bundle
+#: writes it. 3243 is listed (MITOMAP Cfrm, ClinVar P 2 stars) with MitoTIP
+#: past its cut-off; 5460 a rare missense past APOGEE 2's; 9477 a missense
+#: with ClinVar LP at 1 star (not listed) and two MITOMAP records; 263 and 750
+#: common haplogroup markers; 4216 a common missense; 8860 an overlap-style
+#: consequence pair.
+MITO_ANNOTATION = {
+    263: {"consequence": "upstream_gene_variant", "gnomad_an": "56434",
+          "gnomad_ac_hom": "55800", "gnomad_af_hom": "0.9888",
+          "gnomad_ac_het": "3", "gnomad_af_het": "5.3e-05", "helix_af_hom": "0.982",
+          "mitomap_genbank_af": "0.976", "mitomap_status": "Reported",
+          "mlc_score": "0.12", "phylotree_marker": "yes"},
+    750: {"consequence": "non_coding_transcript_exon_variant",
+          "gnomad_af_hom": "0.9813", "gnomad_af_het": "0.0001",
+          "mlc_score": "0.2", "phylotree_marker": "yes"},
+    3243: {"consequence": "non_coding_transcript_exon_variant", "gnomad_an": "56434",
+           "gnomad_ac_hom": "0", "gnomad_af_hom": "0", "gnomad_ac_het": "12",
+           "gnomad_af_het": "0.0002", "gnomad_max_hl": "0.4",
+           "mitomap_status": "Cfrm", "mitomap_disease": "Invented disease A",
+           "mitomap_heteroplasmy": "+", "clinvar_id": "900001",
+           "clinvar_sig": "Pathogenic", "clinvar_stars": "2",
+           "clinvar_disease": "Invented disease A", "mitotip_score": "16.2",
+           "mitotip_quartile": "Q1", "pon_mt_trna_prediction": "pathogenic",
+           "pon_mt_trna_probability": "0.9", "mlc_score": "0.9", "mlc_mod": "0.9"},
+    4216: {"consequence": "missense_variant", "codon_change": "Tac/Cac",
+           "aa_change": "Y304H", "gnomad_af_hom": "0.0912", "gnomad_af_het": "0.0003",
+           "helix_af_hom": "0.0897", "apogee2_score": "0.08",
+           "apogee2_class": "Likely-benign", "mlc_score": "0.3",
+           "phylotree_marker": "yes"},
+    5460: {"consequence": "missense_variant", "codon_change": "Gcc/Acc",
+           "aa_change": "A331T", "gnomad_af_hom": "0.0004", "gnomad_af_het": "0",
+           "apogee2_score": "0.62", "apogee2_class": "VUS+", "mlc_score": "0.6",
+           "mlc_mod": "0.5"},
+    8860: {"consequence": "missense_variant,synonymous_variant",
+           "aa_change": "T112A,T112T", "gnomad_af_hom": "0.9", "mlc_score": "0.1"},
+    9477: {"consequence": "missense_variant", "aa_change": "V91I",
+           "gnomad_af_hom": "0.02", "mitomap_status": "Reported ; Reported",
+           "mitomap_disease": "Invented disease B ; Invented disease C",
+           "clinvar_id": "900002", "clinvar_sig": "Likely_pathogenic",
+           "clinvar_stars": "1", "apogee2_score": "0.3", "mlc_score": "0.5"},
+}  # fmt: skip
+
+
+def _mito_annotation(pos: int) -> List[str]:
+    values = MITO_ANNOTATION.get(pos, {})
+    return [values.get(c, ".") for c in MITO_ANNOTATION_COLUMNS]
+
+
+def add_mito(
+    data: Path, cohort: Optional[str] = "DEMO", annotation: bool = False
+) -> None:
     """The mito step's tables: every sample's, the family tables of 1001 and
     MTQ (appended to DEMO's pedigree) and, unless ``cohort`` is ``None``, the
-    cohort's (``mt_v1``)."""
+    cohort's (``mt_v1``). ``annotation`` appends the bundle's columns to the
+    transmission and sites tables, as ``mito_annotation`` does."""
     pedigree = data / "cohorts" / "DEMO" / "DEMO.pedigree.tsv"
     with open(pedigree, "a") as fh:
         fh.write("".join("\t".join(r) + "\n" for r in MITO_QUARTET))
@@ -2872,7 +2943,7 @@ def add_mito(data: Path, cohort: Optional[str] = "DEMO") -> None:
             ],
         )
     for fid in MITO_FAMILIES:
-        _add_mito_family(data, fid)
+        _add_mito_family(data, fid, annotation)
     if cohort is None:
         return
     cdir = data / "cohorts" / cohort / "mito"
@@ -2889,11 +2960,13 @@ def add_mito(data: Path, cohort: Optional[str] = "DEMO") -> None:
         samples,
     )  # fmt: skip
     n, f = len(MITO_SAMPLES), MITO_FOUNDERS
+    extra = MITO_ANNOTATION_COLUMNS if annotation else []
     write_tsv(
         cdir / f"{cohort}.{MITO_LABEL}.sites.tsv",
-        MITO_SITE_COLUMNS,
+        MITO_SITE_COLUMNS + extra,
         [
             [*_mito_locus(pos), ns, hom, n, het, low, n, mx, fhom, f, fhet, f, flags]
+            + (_mito_annotation(pos) if annotation else [])
             for pos, (ns, hom, het, low, mx, fhom, fhet, flags) in MITO_SITES.items()
         ],
     )
@@ -2904,7 +2977,7 @@ def add_mito(data: Path, cohort: Optional[str] = "DEMO") -> None:
     )
 
 
-def _add_mito_family(data: Path, fid: str) -> None:
+def _add_mito_family(data: Path, fid: str, annotation: bool = False) -> None:
     fdir = family_dir(data, fid) / "mito"
     lineage = []
     for sid in [s for s, f in _MITO_FAMILY.items() if f == fid]:
@@ -2925,10 +2998,13 @@ def _add_mito_family(data: Path, fid: str) -> None:
              "no" if siblings else "."]
         )  # fmt: skip
     write_tsv(fdir / f"{fid}.{MITO_LABEL}.lineage.tsv", MITO_LINEAGE_COLUMNS, lineage)
+    rows = _mito_transmission_rows(fid)
+    if annotation:
+        rows = [r + _mito_annotation(r[1]) for r in rows]
     write_tsv(
         fdir / f"{fid}.{MITO_LABEL}.transmission.tsv",
-        MITO_TRANSMISSION_COLUMNS,
-        _mito_transmission_rows(fid),
+        MITO_TRANSMISSION_COLUMNS + (MITO_ANNOTATION_COLUMNS if annotation else []),
+        rows,
     )
     members = [r for r in DEMO_PEDIGREE + MITO_QUARTET if r[0] == fid]
     (fdir / f"{fid}.{MITO_LABEL}.inputs.tsv").write_text(

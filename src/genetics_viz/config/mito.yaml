@@ -127,3 +127,16 @@ locus_classes:
   tRNA: "#00897b"
   control: "#ef6c00"
   noncoding: "#9e9e9e"
+
+# Cut-offs of the evidence filters (annotation bundle, ghfc-ngs#117). The step
+# writes evidence only; these are the app's, shown and editable in the MT tabs.
+# The predictor cut-offs are GREGoR's (Stenton 2025): APOGEE 2 > 0.5 or HmtVar
+# >= 0.35 for a missense, MitoTIP > 12.66, MLC >= 0.75. The gnomAD one is the
+# mtDNA ACMG specification's BS1 floor, 0.5% (McCormick 2020): a variant passes
+# "rare" when both its homoplasmic and heteroplasmic AF are under it.
+evidence_cutoffs:
+  max_gnomad_af: 0.005
+  apogee2: 0.5
+  hmtvar: 0.35
+  mitotip: 12.66
+  mlc: 0.75

@@ -15,10 +15,17 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from nicegui import ui
 
 from genetics_viz.components.download_button import Download, download_button
+from genetics_viz.components.mt_evidence import render_evidence_controls
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.utils.auth import can_write
 from genetics_viz.utils.export import export_filename, rows_to_tsv
 from genetics_viz.utils import mito_curation as mc
+from genetics_viz.utils.mito_annotation import (
+    EvidenceFilter,
+    evidence_columns,
+    has_annotation,
+    has_hmtvar,
+)
 from genetics_viz.utils.mito import (
     LOCUS_CLASSES,
     MitoCohort,
@@ -185,20 +192,35 @@ def render_cohort_mt_tab(
         "transmission": None,
         "curation": ({}, {}),
         "include_uncertain": False,
+        "evidence": EvidenceFilter(),
+        # The sites table carries the annotation bundle's columns.
+        "annotated": False,
+        "hmtvar": False,
     }
+
+    def with_evidence(columns: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """``columns`` and, when shown, the Evidence group."""
+        if state["annotated"] and state["evidence"].show:
+            return columns + evidence_columns(state["hmtvar"])
+        return columns
+
+    def export_ids(columns: List[Dict[str, Any]]) -> List[str]:
+        return [c for c in _ids(with_evidence(columns)) if c != "links"]
 
     def denovo() -> List[Dict[str, Any]]:
         if state["transmission"] is None:
             return []
         validations, verdicts = state["curation"]
-        return cohort_denovo_rows(
-            state["transmission"],
-            _keys(filtered_state),
-            cohort.name,
-            show_low=state["show_low"],
-            include_uncertain=state["include_uncertain"],
-            validations=validations,
-            diagnostics=verdicts,
+        return state["evidence"].apply(
+            cohort_denovo_rows(
+                state["transmission"],
+                _keys(filtered_state),
+                cohort.name,
+                show_low=state["show_low"],
+                include_uncertain=state["include_uncertain"],
+                validations=validations,
+                diagnostics=verdicts,
+            )
         )
 
     def samples() -> List[Dict[str, Any]]:
@@ -213,14 +235,16 @@ def render_cohort_mt_tab(
         data: Optional[MitoCohort] = state["data"]
         if data is None:
             return []
-        return site_rows(
-            data.sites,
-            show_low=state["show_low"],
-            gene=state["gene"],
-            region=state["region"],
-            locus_class=state["locus_class"],
-            heteroplasmic_only=state["heteroplasmic_only"],
-            hide_greyed=state["hide_greyed"],
+        return state["evidence"].apply(
+            site_rows(
+                data.sites,
+                show_low=state["show_low"],
+                gene=state["gene"],
+                region=state["region"],
+                locus_class=state["locus_class"],
+                heteroplasmic_only=state["heteroplasmic_only"],
+                hide_greyed=state["hide_greyed"],
+            )
         )
 
     def artefacts() -> List[Dict[str, Any]]:
@@ -255,9 +279,9 @@ def render_cohort_mt_tab(
                     Download("samples", "Samples (shown)", filename("samples"),
                              lambda: rows_to_tsv(samples(), _ids(_sample_columns(state["show_low"])))),
                     Download("denovo", "De novo heteroplasmies (shown)", filename("denovo"),
-                             lambda: rows_to_tsv(denovo(), _ids(_DENOVO_COLUMNS))),
+                             lambda: rows_to_tsv(denovo(), export_ids(_DENOVO_COLUMNS))),
                     Download("sites", "Sites (shown)", filename("sites"),
-                             lambda: rows_to_tsv(sites(), _ids(_site_columns(state["show_low"])))),
+                             lambda: rows_to_tsv(sites(), export_ids(_site_columns(state["show_low"])))),
                     Download("artefacts", "Artefact sites", filename("artefacts"),
                              lambda: rows_to_tsv(artefacts(), _ids(_ARTEFACT_COLUMNS))),
                 ],
@@ -306,6 +330,26 @@ def render_cohort_mt_tab(
 
         samples_body()
 
+        def on_evidence() -> None:
+            denovo_body.refresh()
+            sites_body.refresh()
+
+        @ui.refreshable
+        def evidence_controls() -> None:
+            if not state["annotated"]:
+                return
+            ui.label("Evidence (de novo heteroplasmies and sites)").classes(
+                "text-md font-semibold mt-4"
+            )
+            render_evidence_controls(
+                state["evidence"],
+                on_evidence,
+                hmtvar=state["hmtvar"],
+                mark="cohort-mt-annotation",
+            )
+
+        evidence_controls()
+
         @ui.refreshable
         def denovo_body() -> None:
             if state["data"] is None:
@@ -333,7 +377,7 @@ def render_cohort_mt_tab(
             with ui.element("div").classes("w-full").mark("cohort-mt-denovo"):
                 if rows:
                     DataTable(
-                        columns=_DENOVO_COLUMNS,
+                        columns=with_evidence(_DENOVO_COLUMNS),
                         rows=rows,
                         row_key="key",
                         pagination={"rowsPerPage": 20},
@@ -415,7 +459,7 @@ def render_cohort_mt_tab(
             ui.label(f"{len(rows)} sites").classes("text-xs text-gray-600")
             with ui.element("div").classes("w-full").mark("cohort-mt-sites"):
                 DataTable(
-                    columns=_site_columns(state["show_low"]),
+                    columns=with_evidence(_site_columns(state["show_low"])),
                     rows=rows,
                     row_key="key",
                     pagination={"rowsPerPage": 25},
@@ -424,6 +468,12 @@ def render_cohort_mt_tab(
                 "AC/AN over the cohort's samples; Founders over its founders. Greyed:"
                 " artefact, NUMT-like or low-support sites. Nothing here is a"
                 " classification."
+                + (
+                    " A site listed by MITOMAP (Cfrm) or ClinVar (P/LP, 2 stars or"
+                    " more) is shown at the LOW tier too."
+                    if state["annotated"]
+                    else ""
+                )
             ).classes("text-xs text-gray-500")
 
         sites_body()
@@ -464,9 +514,12 @@ def render_cohort_mt_tab(
             )
             data = None
         state.update(data=data, loading=False)
+        state["annotated"] = data is not None and has_annotation(data.sites)
+        state["hmtvar"] = data is not None and has_hmtvar(data.sites)
         state["label"] = data.label if data is not None else None
         provenance.text = f"mito step · {data.label}" if data is not None else ""
         samples_body.refresh()
+        evidence_controls.refresh()
         denovo_body.refresh()
         site_controls.refresh()
         sites_body.refresh()
