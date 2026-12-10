@@ -30,13 +30,30 @@ jobs:
       - name: ruff format
         run: uv run ruff format --check .
 
+  # The lock carries polars 2.x, which is also what production installs. The
+  # supported range still reaches back to 1.17 (the first release with
+  # join(maintain_order=)), so the newest 1.x and the floor are tested too.
+  # `test (3.12)` and `test (3.13)` are required checks on main: keep the names.
   test:
-    name: test (${{ matrix.python }})
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13"]
+        include:
+          - name: test (3.12)
+            python: "3.12"
+          - name: test (3.13)
+            python: "3.13"
+          - name: polars 1.x (polars>=1.17,<2)
+            python: "3.12"
+            polars: "polars>=1.17,<2"
+          - name: polars 1.x (polars==1.17.1)
+            python: "3.12"
+            polars: "polars==1.17.1"
+    env:
+      # Empty for the locked runs: `uv run` then uses the lock alone.
+      WITH: ${{ matrix.polars && format('--with={0}', matrix.polars) || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
@@ -44,30 +61,12 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --locked
-      - name: pytest (locked dependencies)
-        run: uv run pytest -m "not slow"
-
-  # The lock carries polars 2.x, which is also what production installs. The
-  # supported range still reaches back to 1.17 (the first release with
-  # join(maintain_order=)), so the newest 1.x and the floor are tested too.
-  polars-1x:
-    name: polars 1.x (${{ matrix.polars }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        polars: ["polars>=1.17,<2", "polars==1.17.1"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          python-version: "3.12"
-          enable-cache: true
-      - run: uv sync --locked
-      - name: pytest on ${{ matrix.polars }}
+      - name: pytest
+        # -n auto: one worker per vCPU (4 on public-repo runners). Each test
+        # has its own tmp_path and NiceGUI storage, so workers share nothing.
         run: |
-          uv run --with "${{ matrix.polars }}" python -c "import polars; print('polars', polars.__version__)"
-          uv run --with "${{ matrix.polars }}" pytest -m "not slow"
+          uv run $WITH python -c "import polars; print('polars', polars.__version__)"
+          uv run $WITH pytest -m "not slow" -n auto
 
   # Builds the wheel, installs it into a fresh environment the way production
   # does (uvx: no lock file, newest versions the pyproject ranges allow), and
@@ -109,7 +108,7 @@ jobs:
       - name: Install the wheel without the lock file
         run: |
           uv venv /tmp/pkg-env
-          uv pip install --python /tmp/pkg-env/bin/python dist/*.whl pytest pytest-asyncio httpx
+          uv pip install --python /tmp/pkg-env/bin/python dist/*.whl pytest pytest-asyncio pytest-xdist httpx
           uv pip list --python /tmp/pkg-env/bin/python | grep -iE "^(genetics-viz|nicegui|polars|plotly) "
       - name: CLI
         run: /tmp/pkg-env/bin/genetics-viz --help
@@ -117,4 +116,4 @@ jobs:
         # Run from tests/ so the source tree is not importable: genetics_viz
         # must come from the installed wheel.
         working-directory: tests
-        run: /tmp/pkg-env/bin/python -m pytest -c ../pyproject.toml --rootdir .. .
+        run: /tmp/pkg-env/bin/python -m pytest -c ../pyproject.toml --rootdir .. -n auto .

@@ -31,7 +31,8 @@ Deliberate exceptions to "ECharts for plots": the cohort PGS violins in `cohort_
   - **Tabs:** switch them with `ui_helpers.open_tab`, which sends `update:modelValue`. NiceGUI stores listeners under the camelCase name, and clicking a `ui.tab` does nothing in simulation. Tab bars carry `.mark("family-tabs")` and `"cohort-tabs"` for this.
   - **Table and chart contents** render in JS and are invisible to `should_see`. Assert on what the Python side passes: `ui_helpers.capture_tables` records `DataTable` rows, and `ui.echart(...).options` holds the chart data.
 - **CI:**
-  - `ci.yml` runs on PRs and on main: ruff, pytest on 3.12/3.13 with the lock, and a `package` job that tests the built wheel installed without the lock.
+  - `ci.yml` runs on PRs and on main: ruff; one `test` matrix (3.12 and 3.13 with the lock, then 3.12 with the newest polars 1.x and the 1.17.1 floor); and a `package` job that tests the built wheel installed without the lock. `test (3.12)`, `test (3.13)`, `lint` and `package` are required checks on main, so keep those job names.
+  - **Tests run in parallel in CI** (`pytest -n auto`, pytest-xdist: 4 workers on the runners, about 3× faster). Locally `uv run pytest` stays serial; add `-n auto` for speed. A test must not depend on another's side effects or on a fixed path or port outside `tmp_path`.
   - `upstream.yml` runs that unlocked install weekly and opens an issue when it fails. Production (`uvx`) ignores `uv.lock`, so an upstream release can break it with no commit here.
   - `publish.yml` runs `ci.yml` first, checks the tag against the version and the CHANGELOG, publishes to PyPI, then creates the GitHub release from the CHANGELOG section (`.github/scripts/release_notes.py`; title = the annotated tag's message). The release steps are in `DEPLOY.md`.
 - **Known issues are `xfail(strict=True)`:** once one is fixed, its test starts passing and fails the run until the marker is removed.
