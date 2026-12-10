@@ -37,6 +37,7 @@ def test_kinds_include_str_and_upd(tmp_path):
         "UPD",
         "Aneuploidy",
         "MT",
+        "MEI",
         "Vedette",
     ]
     assert validation_path(tmp_path, "STR") == tmp_path / "validations" / "strs.tsv"

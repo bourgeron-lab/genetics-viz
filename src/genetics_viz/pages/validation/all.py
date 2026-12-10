@@ -20,6 +20,7 @@ from genetics_viz.utils.validation_status import (
     consensus,
     filter_by_status,
 )
+from genetics_viz.utils.mei import review_link_for_key as mei_review_value
 from genetics_viz.utils.mito_curation import review_link_for_key as mt_review_value
 from genetics_viz.utils.validation_files import VALIDATION_TYPES, validation_paths
 
@@ -580,6 +581,13 @@ async def validation_all_page() -> None:
                                 ui.navigate.to(
                                     f"/cohort/{cohort_name}/family/{family_id}"
                                     f"?tab=mt&mtv={mt_review_value(sample_id, variant_str)}"
+                                )
+                            elif variant_type == "MEI":
+                                # The SVs tab's MEI sub-tab opens its review.
+                                ui.navigate.to(
+                                    f"/cohort/{cohort_name}/family/{family_id}"
+                                    "?tab=svs&svtab=mei&mpre=all"
+                                    f"&meiv={mei_review_value(sample_id, variant_str)}"
                                 )
                             elif variant_type == "Vedette":
                                 # So does a Vedette call (the site's genotypes).

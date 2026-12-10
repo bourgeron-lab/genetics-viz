@@ -18,17 +18,15 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from nicegui import ui
 
 from genetics_viz.components.diagnostic_dialog import show_diagnostic_dialog
-from genetics_viz.models import is_dummy_id
 from genetics_viz.utils import mito_curation as mc
 from genetics_viz.utils.auth import can_write, get_current_user
-from genetics_viz.utils.data import get_static_prefix
+from genetics_viz.utils.data_availability import cram_urls
 from genetics_viz.utils import mito_annotation as ma
 from genetics_viz.utils.mito import (
     MitoFamily,
     status_info,
     transmission_rows,
 )
-from genetics_viz.utils.sharding import get_sample_path, get_sample_url
 
 #: Bases shown each side of the variant in IGV.
 IGV_FLANK = 40
@@ -49,17 +47,6 @@ _EVIDENCE_COLUMNS = [
     ("status", "Sample status"),
     ("note", "Greyed"),
 ]
-
-
-def _cram(data_dir: Path, sample: str) -> Optional[Dict[str, str]]:
-    """The sample's CRAM and index URLs, when the CRAM is there."""
-    if not sample or is_dummy_id(sample):
-        return None
-    name = f"{sample}.GRCh38_GIABv3.cram"
-    if not (get_sample_path(data_dir, sample) / "sequences" / name).exists():
-        return None
-    base = f"{get_static_prefix()}/{get_sample_url(data_dir, sample)}/sequences"
-    return {"url": f"{base}/{name}", "indexURL": f"{base}/{name}.crai"}
 
 
 def _parents(family: MitoFamily, sample: str) -> Dict[str, str]:
@@ -280,7 +267,7 @@ def _render_igv(
         {r.get("sample") for r in family.lineage if r.get("sample")}
         | set(family.samples)
     )
-    crams = {m: _cram(data_dir, m) for m in members + [sample]}
+    crams = {m: cram_urls(data_dir, m) for m in members + [sample]}
     if crams.get(sample) is None:
         ui.label(f"No CRAM for {sample}.").classes("text-sm text-gray-500 italic")
         return

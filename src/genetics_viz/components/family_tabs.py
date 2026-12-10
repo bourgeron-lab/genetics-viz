@@ -34,7 +34,11 @@ FAMILY_TAB_GROUPS: List[Tuple[str, List[Tuple[str, str, str]]]] = [
                 "SNVs/Indels",
                 "Small variants: de novo candidates, then the Wombat tables",
             ),
-            ("svs", "SVs", "Structural variants: WisecondorX and Vedette calls"),
+            (
+                "svs",
+                "SVs",
+                "Structural variants: WisecondorX and Vedette calls, mobile element insertions",
+            ),
             ("str", "STR", "Short tandem repeats"),
             ("upd", "UPD", "Uniparental disomy"),
             (

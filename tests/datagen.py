@@ -3071,3 +3071,61 @@ def _add_mito_family(data: Path, fid: str, annotation: bool = False) -> None:
     (fdir / f"{fid}.{MITO_LABEL}.inputs.tsv").write_text(
         f"#inputs v1\n#step mito\n#label {MITO_LABEL}\n" + snapshot_rows(members)
     )
+
+
+# ---------------------------------------------------------------------------
+# ghfc-ngs mei step (MEGAnE): the cohort's candidates table
+# ---------------------------------------------------------------------------
+
+MEI_LABEL = "megane111"
+MEI_COLUMNS = [
+    "sample", "chrom", "pos", "mei_class", "subfamily", "subfamily_age", "gene",
+    "transcript", "consequence", "location", "splice_distance", "me_strand",
+    "orientation", "element_span", "element_length", "impact", "gnomad_af",
+    "longread_af", "internal_af", "filter", "cn_conf", "rescue", "gt",
+    "transmission", "masked", "known_pathogenic", "composite_score",
+]  # fmt: skip
+SHANK3_ENSG = "ENSG00000251322"
+#: S3, the 1001 child: a de novo Alu in a SHANK3 exon, an L1 from its father
+#: (common in gnomAD-SV), a masked SVA. S1 carries the L1 and an old Alu at a
+#: ClinVar site in a UTR. S4 (1002) has an Alu in SHANK3 too: a gene hit in
+#: two families. S5 (AU-X-1) an intergenic Alu.
+MEI_ROWS: List[Sequence] = [
+    ("S3", "chr22", 51150000, "ALU", "AluYa5", "human_specific", SHANK3_ENSG,
+     "ENST00000414786.6", "coding", "exon 5/22", ".", "+", "sense", "0-281", 281,
+     "exonic", "0.0", "0.0", "0.166667", "PASS", "H", ".", "0/1",
+     "absent_in_parents", 0, ".", "6.1667"),
+    ("S3", "chr2", 1000000, "LINE1", "L1HS", "human_specific", "ENSG00000138688",
+     "ENST00000264380.9", "intron", "intron 3/71", 2100, "-", "antisense",
+     "5100-6032", 932, "genic", "0.2", "0.31", "0.333333", "PASS", "H", ".", "0/1",
+     "inherited_father", 0, ".", "3.3833"),
+    ("S3", "chr1", 125000000, "SVA", "SVA_F", "human_specific", ".", ".",
+     "intergenic", ".", ".", "+", ".", ".", ".", "intergenic", "0.0", "0.0",
+     "0.166667", "PASS", "L", "R2", "0/1", "absent_in_parents", 1, ".", "3.6667"),
+    ("S1", "chr2", 1000000, "LINE1", "L1HS", "human_specific", "ENSG00000138688",
+     "ENST00000264380.9", "intron", "intron 3/71", 2100, "-", "antisense",
+     "5100-6032", 932, "genic", "0.2", "0.31", "0.333333", "PASS", "H", ".", "0/1",
+     ".", 0, ".", "3.3833"),
+    ("S1", "chr7", 5000, "ALU", "AluSx", "old", "ENSG00000000004",
+     "ENST00000000004.1", "utr3", "exon 4/4", ".", "+", "sense", "0-290", 290,
+     "exonic", "0.001", "0.0", "0.166667", "PASS", "H", ".", "0/1", ".", 0,
+     "VCV000012345", "5.1647"),
+    ("S4", "chr22", 51150010, "ALU", "AluY", "young", SHANK3_ENSG,
+     "ENST00000414786.6", "coding", "exon 5/22", ".", "-", "antisense", "3-280",
+     277, "exonic", "0.0", "0.0", "0.166667", "PASS", "H", ".", "0/1", ".", 0, ".",
+     "6.1667"),
+    ("S5", "chr3", 2000, "ALU", "AluYb8", "human_specific", ".", ".", "intergenic",
+     ".", ".", "+", ".", "0-281", 281, "intergenic", "0.0", "0.0", "0.166667",
+     "PASS", "H", ".", "1/1", ".", 0, ".", "5.1667"),
+]  # fmt: skip
+
+
+def add_mei(data: Path, cohort: str = "DEMO", label: str = MEI_LABEL) -> Path:
+    """The mei step's cohort candidates table (``<cohort>.<label>.candidates.tsv.gz``)."""
+    return write_tsv(
+        data / "cohorts" / cohort / "mei" / "megane"
+        / f"{cohort}.{label}.candidates.tsv.gz",
+        MEI_COLUMNS,
+        MEI_ROWS,
+        gz=True,
+    )  # fmt: skip

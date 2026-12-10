@@ -26,13 +26,14 @@ DIAGNOSTIC_KINDS: List[Tuple[str, str]] = [
     ("UPD", "upds.tsv"),
     ("Aneuploidy", "aneuploidies.tsv"),
     ("MT", "mito.tsv"),
+    ("MEI", "meis.tsv"),
 ]
 
 DIAGNOSTIC_TYPES: List[str] = [label for label, _ in DIAGNOSTIC_KINDS]
 
 
 def diagnostic_path(data_dir: Path, dtype: str) -> Path:
-    """``<data_dir>/diagnostics/<file>`` for a type label (``SNV``, ``SV``, ``STR``, ``UPD``, ``Aneuploidy``, ``MT``)."""
+    """``<data_dir>/diagnostics/<file>`` for a type label (``SNV``, ``SV``, ``STR``, ``UPD``, ``Aneuploidy``, ``MT``, ``MEI``)."""
     name = dict(DIAGNOSTIC_KINDS)[dtype]
     return data_dir / "diagnostics" / name
 

@@ -21,7 +21,7 @@ Deliberate exceptions to "ECharts for plots": the cohort PGS violins in `cohort_
 ## Tests and CI
 
 - `tests/datagen.py` builds a synthetic data directory and reference bundle in `tmp_path`. CI has no access to the data mount, so every test runs on it. When a new file format is read, extend `datagen` in the format the pipeline actually writes.
-- `tests/conftest.py` resets all module-level state before and after each test: the config singleton, the data store registry, the stat-keyed caches, the GeneTrek snapshot, the preferences cache, the per-user gene scorers, the login throttle, the gene index manifests, the Vedette table cache, the UPD tables cache, the cohort SV calls cache, the mito tables cache, the family statuses cache, the pedigree consistency cache and the freq versions, AN indexes and frames. A new module-level cache must be added to `_reset_globals`, or tests will depend on their order.
+- `tests/conftest.py` resets all module-level state before and after each test: the config singleton, the data store registry, the stat-keyed caches, the GeneTrek snapshot, the preferences cache, the per-user gene scorers, the login throttle, the gene index manifests, the Vedette table cache, the UPD tables cache, the cohort SV calls cache, the mito tables cache, the MEI candidates cache, the family statuses cache, the pedigree consistency cache and the freq versions, AN indexes and frames. A new module-level cache must be added to `_reset_globals`, or tests will depend on their order.
 - An autouse fixture makes any `urlopen` fail, so no test can reach GitHub by accident.
 - **UI tests** (`tests/ui/`) use NiceGUI's user simulation: no browser, timers run for real.
   - `tests/ui/app_main.py` purges `genetics_viz` from `sys.modules` and boots the app again for each test. NiceGUI's per-test reset removes every route, so without the purge nothing would be registered from the second test on.
@@ -80,6 +80,7 @@ src/genetics_viz/
     acmg_checklist.py             # The dialog's ACMG criteria toggles, strengths, live points and class
     diagnostics_panel.py          # Family Diagnostics panel (cohort + standalone family pages)
     mt_dialog.py                  # MT review: the step's levels per member, the annotation evidence and links, IGV on chrM (member + mother), validation, diagnostic
+    mei_dialog.py                 # MEI review: the step's facts, the family's calls at the site, IGV (carrier + parents), validation, diagnostic
     mt_evidence.py                # MT tabs: Evidence columns switch, evidence filters, editable cut-offs
     upd_dialog.py                 # UPD review: evidence, chromosome view, validation, diagnostic (UPD, ROH, Sample QC tabs)
     aneuploidy_dialog.py          # Aneuploidy review: SVs tab card, dialog (evidence, validation, diagnostic), also from a KARYOTYPE flag
@@ -99,6 +100,7 @@ src/genetics_viz/
     freq.yaml                     # freq step: stratum names, platform skew thresholds, preset replacements, colours
     upd.yaml                      # upd step: confidence/origin/mode wording, member statuses (role), window colours
     mito.yaml                     # mito step: sample statuses (greyed ones), tiers (LOW hidden), transmissions, maternal check (role), flags
+    mei.yaml                      # mei step: classes, consequences (exonic set), subfamily ages, transmissions, presets
     sample_qc.yaml                # Sample QC flag wording (curator/reader), categories, plot lines; also genomeqc's flags
     genome_qc.yaml                # genomeqc step: metric names/formats, seq_class wording, mirrored thresholds
     str.yaml                      # STR class/status colours, support codes, REViewer filename
@@ -148,6 +150,8 @@ src/genetics_viz/
         upd_tab.py                # UPD tab (per-family): candidates from every source, genome overview, members
         mt_tab.py                 # MT tab (per-family): member QC cards, maternal line, transmission table
         cohort_mt_tab.py          # MT tab (cohort-wide): samples, sites with filters, learned artefacts
+        mei_tab.py                # SVs tab's MEI sub-tab (per-family): presets, FilterPanel, table, review link
+        cohort_mei_tab.py         # MEI tab (cohort-wide): genes hit in 2+ families, insertions
         str_tab.py                # STR tab (per-family): EH sub-tab + locus dialog
         cohort_roh_tab.py         # Runs of homozygosity tab + islands dialog (cohort-wide)
         cohort_upd_tab.py         # UPD tab (cohort-wide) + the individuals table's UPD column
@@ -206,6 +210,8 @@ src/genetics_viz/
     mito.py                       # mito step tables: discovery (params label, else newest), reading, LOW/greying rules, rows, header filters, cohort de novo
     mito_annotation.py            # mito annotation bundle columns: evidence fields, listed test, predictor cut-offs, EvidenceFilter, links
     mito_curation.py              # MT validations (validations/mito.tsv, role-guarded) and diagnostics: key chrM:<pos>:<ref>:<alt>, origins, badges
+    mei.py                        # mei step's candidates table: discovery (params label, else newest), reading, rows, gene badges, filters, links, recurrent genes
+    mei_curation.py               # MEI validations (validations/meis.tsv, role-guarded) and diagnostics: key <chrom>:<pos>:INS:<class>
     upd_plots.py                  # UPD chromosome view (ECharts), genome overview (SVG), cohort chart
     review_counts.py              # What the family and cohort tabs' badges count (QC, de novo, STR, UPD, filter, run)
     family_rows.py                # Cohort Families tab: structure, facts read off-thread, rows, columns, filter; arrows' order
@@ -466,6 +472,14 @@ Config files (YAML) are loaded once at module level.
   - `EvidenceFilter` (switches and cut-offs, `components/mt_evidence.py`, marks `mt-annotation-*`, `cohort-mt-annotation-*`, `-show`, `-listed`, `-rare`, `-predicted`, `-cutoff-<key>`) filters the built rows (`evidence_fields` keeps what it needs), drawn only when the table is annotated. The "Evidence" column group (`evidence_columns`) is added when `-show` is on; `Links` is a `gene_badge` cell (MITOMAP allele search, ClinVar by `clinvar_id`, gnomAD `M-<pos>-<ref>-<alt>`). The dialog's `mt-annotation-card` and `mt-link-<source>`.
   - Evidence only: no ACMG class, no verdict, not in the diagnostic snapshot or the report.
 - Test data: `datagen.add_mito(data_dir, cohort="DEMO", annotation=True)` appends the bundle's columns (`MITO_ANNOTATION`: invented values; 3243 listed and LOW-only in S3, 5460 a rare missense past APOGEE 2). Without `annotation`, `add_mito(data_dir, cohort="DEMO")` (opt-in): 1001 trio (S1 cell-line father, S2 mother, S3 child with an inherited length heteroplasmy, a de novo HET with `father_carrier`, `uncertain` calls with `doubtful_call`, an artefact-site call, a LOW-only call, S2's `low_support` below-floor call), family MTQ appended to DEMO's pedigree (MQ1 father, MQ2 cell-line mother, MQ3 child, MQ4 low-depth child: `mother_not_ok`, `sample_not_ok`), DEMO's samples (S4 contaminated, S5 hypermutated, S6 low mtCN), ten sites (one LOW only, one NUMT-like, one `low_support`) and two artefacts. Because it changes DEMO's pedigree, a UI test calls it in a `data_dir` fixture, before the app boots.
+
+### Mobile element insertions (ghfc-ngs `mei`)
+- **The step** writes one cohort table per run, `cohorts/<C>/mei/megane/<C>.<label>.candidates.tsv.gz` (MEGAnE PASS insertions of every sample, ghfc-ngs#122 to #127): frequencies (`gnomad_af`, `longread_af` from HGSVC3 and the 1000 Genomes ONT panel, `internal_af`), gencode consequence and `splice_distance`, the element's `me_strand`, `orientation` to the transcript, `element_span`/`element_length`, `subfamily_age`, the child's `transmission`, `masked`, ClinVar `known_pathogenic`, and the step's `composite_score`. `.` is null; `gene` is an Ensembl ID (resolved to a symbol through the scorer). **No gene-level knowledge comes from the step** (ghfc-ngs#122 dropped its NDD term): gene tiers are the app's, from GeneTrek.
+- **Read through `utils/mei.py`**: the label is the params' `mei_label` when written, else the newest table. Read with every column a string, then typed; cached on `(path, mtime, size)` (`clear_mei_cache`).
+- **Views**: the family SVs tab's MEI sub-tab (`svtab=mei`, the family's members' rows) and the cohort MEI tab (every sample's rows, capped at 5,000 by `composite_score`, plus genes hit in two or more families). Both share `FilterPanel` (`mei_tab.py`): presets from `mei.yaml` (`rare_exonic` default, `de_novo`, `known`, `rare`, `all`), class, consequence, age, transmission, the population AF cap (`max_af`, over gnomAD-SV and the long-read catalogs only: the cohort AF of a singleton is 1/n, so it has its own cap), masked regions, ClinVar sites, genesets and validation. Link keys start with `m` (`mei.LINK_KEYS`). Rows sort ClinVar sites first, then by gene tier, consequence, population AF and score.
+- **Review** (`components/mei_dialog.py`, `mei-dialog`, opened by `view_mei` or the `meiv=<sample>:<chrom>:<pos>:<class>` link, which closing the dialog drops): the step's facts (`mei-facts`), the family's PASS calls of the class within 50 bp (`mei-members`), IGV ±150 bp with soft clips (carrier and parents, others by checkbox), the validation (`mei-validation`, `mei-inheritance`, `mei-comment`, `mei-validation-save`) and the diagnostic (`variant_type="mei"`).
+- **MEI curation** (`utils/mei_curation.py`): kind `MEI` in both registries (`validations/meis.tsv`, `diagnostics/meis.tsv`), key `<chrom>:<pos>:INS:<class>`. The validation file is the SNV/SV header plus `MeiClass Subfamily MeiLabel`; inheritance uses the SV list, prefilled from the step's transmission. The Diagnostics panel and the report word it `Alu insertion at chr22:51150000 · SHANK3` (`describe`); the validation pages send an MEI row to the family's review.
+- Test data: `datagen.add_mei(data_dir)` (opt-in, `MEI_ROWS`): S3 a de novo coding SHANK3 Alu and a masked SVA, S1/S3 an inherited common L1 on chr2, S1 an old Alu at a ClinVar site, S4 a second SHANK3 Alu (recurrent gene), S5 an intergenic Alu. The synthetic CRAM has no chr22, so IGV on the SHANK3 rows errors in a local demo.
 
 ### Aneuploidy
 Whole-chromosome gains and losses, and atypical sex chromosomes, validated and diagnosed like any variant. `utils/aneuploidy.py` is the model, `components/aneuploidy_dialog.py` the card and dialog.

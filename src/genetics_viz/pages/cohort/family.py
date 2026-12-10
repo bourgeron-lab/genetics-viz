@@ -440,7 +440,7 @@ def family_page(cohort_name: str, family_id: str, request: Request) -> None:
 
             # Pre-check data existence for each analysis tab
             has_wombat = probe_wombat_data(store.data_dir, family_id)
-            has_svs = probe_svs_data(store.data_dir, family_id)
+            has_svs = probe_svs_data(store.data_dir, family_id, store, cohort_name)
             has_ancestry = probe_ancestry_data(store.data_dir, family_id)
             has_pgs = probe_pgs_data(store.data_dir, family_id)
             has_roh = probe_roh_data(store.data_dir, family_id)

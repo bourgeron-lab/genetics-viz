@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Karyotype and fit MAD still come from the cohort's fit table against the raw panel, the only one ghfc-ngs writes.
   - **The sample dialog's IGV coverage track** shows the corrected file when there is one, named "normalised, GC and wave corrected".
   - `copy_number.prefer_corrected` in `config/cnv.yaml` (default on) turns both off.
+- **Mobile element insertions** (ghfc-ngs `mei` step, its cohort `candidates.tsv.gz`, ghfc-ngs#122 to #127).
+  - **Family page: an MEI sub-tab in the SVs tab**, beside WisecondorX and Vedette, with the family's members' Alu, L1 and SVA insertions: consequence and exon, subfamily and its age, carrier and transmission, gene with its GeneTrek tier, orientation, inserted length, gnomAD-SV, long-read and cohort frequencies, ClinVar sites.
+  - **Cohort page: an MEI tab** with every sample's insertions and the genes hit in two or more families.
+  - **Presets**: rare at an exon (default), de novo candidates (absent in both parents, an active subfamily, rare, outside masked regions), known pathogenic site, rare, all; and filters for class, consequence, age, transmission, population and cohort frequency, masked regions, genesets and validation. Every choice is kept in the link.
+  - **Review dialog**: what the step wrote, the family's calls at the site, IGV on the insertion with the carrier's and parents' reads (soft clips shown), links to UCSC, gnomAD SVs and ClinVar.
+  - **Validations and diagnostics** of a new kind, MEI (`validations/meis.tsv`, `diagnostics/meis.tsv`), for curators and administrators; shown on the validation and diagnostic pages, the family's Diagnostics panel and its report.
+  - Gene tiers come from GeneTrek, not from the pipeline.
 
 ## [0.55.0] - 2026-12-09
 

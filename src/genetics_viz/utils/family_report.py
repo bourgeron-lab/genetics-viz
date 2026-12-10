@@ -63,6 +63,7 @@ from .cytobands import get_cytoband_range
 from . import acmg
 from .diagnostic_badges import CONFLICTING, verdict_label
 from .diagnostic_labels import describe_aneuploidy, describe_str, describe_upd
+from .mei_curation import describe as describe_mei
 from .mito_curation import describe as describe_mt
 from .diagnostic_snapshot import has_snapshot
 from .export import person
@@ -1166,6 +1167,8 @@ def _diagnostics(
             finding = f"UPD {describe_upd(data_dir, family_id, e)[0]}"
         elif source == "mt":
             finding = f"mtDNA {describe_mt(e)}"
+        elif source == "mei":
+            finding = describe_mei(e)
         elif source == "aneuploidy":
             finding = f"Aneuploidy {describe_aneuploidy(data_dir, family_id, e)[0]}"
         elif source == "sv":
@@ -1205,11 +1208,12 @@ def _diagnostics(
                     f"{sample}: {status}" + (f" ({inheritance})" if inheritance else "")
                 )
         verdict = e.get("Diagnostic", "")
-        # SNV: VEP's consequences; SV: GAIN/LOSS; STR and UPD: an evidence source.
+        # SNV: VEP's consequences; SV: GAIN/LOSS; MEI: the consequence; STR
+        # and UPD: an evidence source.
         impact = e.get("Impact", "")
         if source == "snv":
             impact = consequence_text(impact)
-        elif source != "sv":
+        elif source not in ("sv", "mei"):
             impact = ""
         samples = [s.strip() for s in (e.get("Sample") or "").split(",") if s.strip()]
         details, hgvs = "", ""

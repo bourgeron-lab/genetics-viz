@@ -56,6 +56,11 @@ steps:
     unit: "samples"
     note: >-
       Not measured unless the step was requested.
+  mei:
+    label: "MEI (MEGAnE mobile elements)"
+    unit: "samples"
+    note: >-
+      Not measured unless the step was requested.
   cnv_coverage:
     label: "CNV coverage"
     unit: "samples"

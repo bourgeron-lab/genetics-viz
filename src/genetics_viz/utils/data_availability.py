@@ -6,7 +6,7 @@ standalone family page.
 """
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, Optional
 
 from genetics_viz.utils.cnv_coverage import (
     CN_CONFIG,
@@ -14,6 +14,21 @@ from genetics_viz.utils.cnv_coverage import (
     find_sample_coverage,
 )
 from genetics_viz.utils.sharding import get_family_path, get_sample_path
+
+
+def cram_urls(data_dir: Path, sample: str) -> Optional[Dict[str, str]]:
+    """The sample's CRAM and index URLs for igv.js, when the CRAM is there."""
+    from genetics_viz.models import is_dummy_id
+    from genetics_viz.utils.data import get_static_prefix
+    from genetics_viz.utils.sharding import get_sample_url
+
+    if not sample or is_dummy_id(sample):
+        return None
+    name = f"{sample}.GRCh38_GIABv3.cram"
+    if not (get_sample_path(data_dir, sample) / "sequences" / name).exists():
+        return None
+    base = f"{get_static_prefix()}/{get_sample_url(data_dir, sample)}/sequences"
+    return {"url": f"{base}/{name}", "indexURL": f"{base}/{name}.crai"}
 
 
 def check_sample_availability(data_dir: Path, sample_id: str) -> dict[str, Any]:

@@ -47,6 +47,7 @@ async def test_one_row_of_grouped_tabs_without_icons(user, monkeypatch):
         "De novo QC",
         "SNVs/Indels",
         "SVs",
+        "MEI",
         "STR",
         "UPD",
         "MT",
