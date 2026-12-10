@@ -944,6 +944,44 @@ def _panel_value(group: str, stat: str):
     return value
 
 
+#: The corrected coverage and panel are the raw ones times this, so the copy
+#: number is the same but a raw/corrected mix-up shows.
+CNV_CORRECTED_SCALE = 1.1
+
+
+def build_cnv_corrected(data: Path, demo: Path, samples=tuple(CNV_SEX)) -> None:
+    """What cnv_coverage writes with cnv_cov_correct, and cnv_panel's v1c.
+
+    Not part of the default bundle: tests that want it call it.
+    """
+    tag = CNV_TAG + "c"
+
+    def scaled(value_at):
+        def value(chrom, start):
+            v = value_at(chrom, start)
+            return None if v is None else v * CNV_CORRECTED_SCALE
+
+        return value
+
+    for sid in samples:
+        cov = sample_dir(data, sid) / "coverage"
+        _bigwig(cov / f"{sid}.{tag}.bw", scaled(_sample_value(sid)))
+        (cov / f"{sid}.{tag}.json").write_text(
+            json.dumps({"sample": sid, "tag": tag, "raw_tag": CNV_TAG, "bin": CNV_BIN})
+        )
+    raw = demo / "cnv_panel" / "v1"
+    panel = demo / "cnv_panel" / "v1c"
+    for group in ("autosomes", "XX", "XY"):
+        for stat in ("median", "mad"):
+            _bigwig(
+                panel / f"panel.{tag}.{group}.{stat}.bw",
+                scaled(_panel_value(group, stat)),
+            )
+    meta = json.loads((raw / "panel.json").read_text())
+    meta.update(panel_version="1c", tag=tag)
+    (panel / "panel.json").write_text(json.dumps(meta))
+
+
 def cram_reference(root: Path) -> Path:
     return root / CRAM_REFERENCE
 

@@ -14,6 +14,15 @@ The division happens here, at view time: corrected copy number = expected
 ploidy x sample / panel median. The per-sample files never depend on a panel,
 so a new panel version needs no rewrite of any sample.
 
+The ``cnv_coverage`` step also writes a corrected coverage beside the raw one,
+``<ID>.cov_b<bin>q<mapq>c.{bw,json}`` (regional GC and the coverage wave
+SVengers fitted divided out), and the controls cohort a panel of it,
+``cnv_panel/v<version>c/``, next to the raw one. A view uses the corrected pair
+when that panel is there and every sample in it has a corrected file (the
+``prefer_corrected`` setting); otherwise the raw pair, so a family is never
+drawn half one way and half the other. The cohort's fit table exists for the
+raw panel only, and still gives the karyotype and fit MAD.
+
 Every missing piece is a degraded state, never an error. Without a panel, or
 with one of another tag, the sample's own normalised value is drawn (about the
 copy number on autosomes), unmasked, with the reason said.
@@ -53,8 +62,11 @@ CNV_CONFIG: Dict[str, Any] = _load_config()
 CN_CONFIG: Dict[str, Any] = CNV_CONFIG.get("copy_number", {})
 
 COVERAGE_SUBDIR = "coverage"
-TAG_RE = re.compile(r"^cov_b(\d+)q(\d+)$")
-_SAMPLE_FILE_RE = re.compile(r"^(?P<sample>.+)\.(?P<tag>cov_b\d+q\d+)\.bw$")
+#: ``cov_b<bin>q<mapq>``, with a trailing ``c`` for the corrected coverage.
+TAG_RE = re.compile(r"^cov_b(\d+)q(\d+)(c?)$")
+_SAMPLE_FILE_RE = re.compile(r"^(?P<sample>.+)\.(?P<tag>cov_b\d+q\d+c?)\.bw$")
+#: Suffix of the corrected coverage's tag and of its panel's version.
+CORRECTED = "c"
 
 AUTOSOMES = frozenset(f"chr{i}" for i in range(1, 23))
 #: Karyotypes the panel has a group for. Anything else the pipeline spells
@@ -138,6 +150,11 @@ class Panel:
 
     def bigwig(self, group: str, stat: str) -> Path:
         return self.directory / f"panel.{self.tag}.{group}.{stat}.bw"
+
+    @property
+    def corrected(self) -> bool:
+        """A panel of the corrected coverage (GC and coverage wave divided out)."""
+        return self.tag.endswith(CORRECTED)
 
     @property
     def label(self) -> str:
@@ -244,7 +261,9 @@ def _own_panel_dir(cohort_dir: Path, params: Dict[str, Any]) -> Optional[Path]:
     if not root.is_dir():
         return None
     versions = [d for d in root.iterdir() if (d / "panel.json").is_file()]
-    return max(versions, key=lambda d: d.stat().st_mtime) if versions else None
+    # The raw panel; its corrected sibling is found from it.
+    raw = [d for d in versions if not d.name.endswith(CORRECTED)] or versions
+    return max(raw, key=lambda d: d.stat().st_mtime) if raw else None
 
 
 def resolve_cohort_panel(
@@ -262,6 +281,54 @@ def resolve_cohort_panel(
     if panel_dir is None and cohort_dir is not None:
         panel_dir = _own_panel_dir(cohort_dir, params)
     return load_panel(panel_dir) if panel_dir else None
+
+
+def _sibling(panel: Panel, version: str, tag: str) -> Optional[Panel]:
+    other = load_panel(panel.directory.parent / f"v{version}")
+    return other if other is not None and other.tag == tag else None
+
+
+def corrected_panel(panel: Optional[Panel]) -> Optional[Panel]:
+    """The corrected panel next to a raw one (``v<version>c``, tag ``...c``)."""
+    if panel is None or panel.corrected:
+        return panel
+    return _sibling(panel, panel.version + CORRECTED, panel.tag + CORRECTED)
+
+
+def raw_panel(panel: Optional[Panel]) -> Optional[Panel]:
+    """The raw panel a corrected one was built beside, or the panel itself."""
+    if panel is None or not panel.corrected:
+        return panel
+    if not panel.version.endswith(CORRECTED):
+        return None
+    return _sibling(
+        panel, panel.version[: -len(CORRECTED)], panel.tag[: -len(CORRECTED)]
+    )
+
+
+def choose_panel(
+    panel: Optional[Panel],
+    coverages: Sequence[Sequence[SampleCoverage]],
+    prefer_corrected: bool = True,
+) -> Optional[Panel]:
+    """The panel one view divides by.
+
+    The corrected one when it exists and every sample with coverage has a
+    corrected file, else the raw one. ``coverages`` holds each sample's files.
+    """
+    if panel is None:
+        return None
+    raw = raw_panel(panel) if panel.corrected else panel
+    corrected = panel if panel.corrected else corrected_panel(panel)
+    if corrected is None:
+        return raw
+    if raw is None:
+        return corrected
+    with_files = [covs for covs in coverages if covs]
+    has_all = bool(with_files) and all(
+        any(c.tag == corrected.tag for c in covs) for covs in with_files
+    )
+    return corrected if prefer_corrected and has_all else raw
 
 
 def clear_cnv_cache() -> None:
@@ -630,15 +697,20 @@ def load_cn_view(
     Blocking: call it off-thread. A sample with no coverage file gets
     ``None``. The panel is that of the cohort's params, read once.
     """
-    panel = resolve_cohort_panel(params, data_dirs, cohort_dir)
-    fits = read_cohort_fit(cohort_dir, cohort_name, panel) if cohort_dir else {}
+    found = [find_sample_coverage(data_dir, r.sample_id) for r in requests]
+    panel = choose_panel(
+        resolve_cohort_panel(params, data_dirs, cohort_dir),
+        found,
+        bool(CN_CONFIG.get("prefer_corrected", True)),
+    )
+    # The fit table is written against the raw panel only.
+    fit_panel = raw_panel(panel) or panel
+    fits = read_cohort_fit(cohort_dir, cohort_name, fit_panel) if cohort_dir else {}
     by_sample = {k[1]: v for k, v in fits.items()}
     memo: ReadMemo = {}
     tracks: List[Optional[CNTrack]] = []
-    for req in requests:
-        cov = pick_coverage(
-            find_sample_coverage(data_dir, req.sample_id), panel.tag if panel else None
-        )
+    for req, covs in zip(requests, found):
+        cov = pick_coverage(covs, panel.tag if panel else None)
         if cov is None:
             tracks.append(None)
             continue
