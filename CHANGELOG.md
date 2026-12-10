@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-10
+
 ### Added
 - **Corrected coverage on the copy-number views** (ghfc-ngs `cnv_cov_correct`, ghfc-ngs#119): ghfc-ngs now also writes each sample's coverage with regional GC and the coverage wave SVengers fitted divided out (`<ID>.cov_b250q1c`), and the controls cohort a panel of it (`cnv_panel/v<version>c/`, beside the raw one).
   - **The SV dialog's copy-number and read panels divide the corrected coverage by the corrected panel** when that panel is there and every sample shown has a corrected file; otherwise the raw coverage by the raw panel, as before, so a family is never drawn half one way and half the other. The panel label says which (`DEMO v1c`).
