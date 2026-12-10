@@ -21,6 +21,7 @@ from datagen import (
     CRAM_CONCORDANT_LEFT,
     CRAM_SPLITS,
     PAR1_END,
+    build_cnv_corrected,
     cram_reference,
     sample_dir,
 )
@@ -212,6 +213,94 @@ def test_load_cn_view_reads_a_trio(data_dir):
     assert (area[0]["xAxis"], area[1]["xAxis"]) == CNV_LOSS
     # S3's fit is worse than the panel's own cut-off: flagged.
     assert option["title"][0]["textStyle"]["color"] == "#b45309"
+
+
+# ---------------------------------------------------------------------------
+# Corrected coverage (GC and coverage wave divided out) and its panel
+# ---------------------------------------------------------------------------
+
+
+def _trio_view(data_dir, params=None):
+    params = params or load_params(data_dir / "cohorts" / "DEMO" / "DEMO.params.yml")
+    reqs = [cnv.CNRequest("S3", "1001", "1"), cnv.CNRequest("S1", "1001", "1")]
+    return cnv.load_cn_view(
+        data_dir,
+        [data_dir],
+        data_dir / "cohorts" / "DEMO",
+        "DEMO",
+        params,
+        reqs,
+        "chr2",
+        *cnv.cn_window(*CNV_LOSS),
+    )
+
+
+def test_corrected_coverage_is_found_beside_the_raw_one(data_dir):
+    build_cnv_corrected(data_dir, data_dir / "cohorts" / "DEMO")
+    found = cnv.find_sample_coverage(data_dir, "S3")
+    assert [c.tag for c in found] == [CNV_TAG, CNV_TAG + "c"]
+    assert cnv.pick_coverage(found, None).tag == CNV_TAG  # raw first
+    raw = _panel(data_dir)
+    corrected = cnv.corrected_panel(raw)
+    assert corrected is not None and corrected.corrected and not raw.corrected
+    assert (corrected.version, corrected.tag) == ("1c", CNV_TAG + "c")
+    assert corrected.label == "DEMO v1c"
+    assert cnv.raw_panel(corrected) == raw
+
+
+def test_a_view_divides_the_corrected_coverage_by_the_corrected_panel(data_dir):
+    build_cnv_corrected(data_dir, data_dir / "cohorts" / "DEMO")
+    panel, tracks = _trio_view(data_dir)
+    assert panel is not None and panel.tag == CNV_TAG + "c"
+    s3 = tracks[0]
+    assert s3.mode == "corrected" and s3.reason is None
+    assert np.allclose(_values(s3, CNV_LOSS[0] + 1000, CNV_LOSS[1] - 1000), 1.0)
+    # Karyotype and fit MAD come from the raw panel's fit table.
+    assert s3.fit_mad == pytest.approx(0.41) and s3.karyotype == "XY"
+
+
+def test_a_view_stays_raw_unless_every_sample_is_corrected(data_dir):
+    build_cnv_corrected(data_dir, data_dir / "cohorts" / "DEMO", samples=("S3",))
+    panel, tracks = _trio_view(data_dir)
+    assert panel is not None and panel.tag == CNV_TAG
+    assert all(t.mode == "corrected" and t.reason is None for t in tracks)
+
+
+def test_prefer_corrected_off_keeps_the_raw_pair(data_dir, monkeypatch):
+    build_cnv_corrected(data_dir, data_dir / "cohorts" / "DEMO")
+    monkeypatch.setitem(cnv.CN_CONFIG, "prefer_corrected", False)
+    panel, _ = _trio_view(data_dir)
+    assert panel is not None and panel.tag == CNV_TAG
+
+
+def test_a_controls_cohort_starts_from_its_raw_panel(data_dir):
+    demo = data_dir / "cohorts" / "DEMO"
+    build_cnv_corrected(data_dir, demo)
+    # v1c is the newest version directory; the raw one is still the base.
+    panel = cnv.resolve_cohort_panel({}, [data_dir], demo)
+    assert panel is not None and panel.version == "1"
+    panel, _ = _trio_view(data_dir, params={})
+    assert panel is not None and panel.version == "1c"
+
+
+def test_the_igv_track_shows_the_corrected_coverage(data_dir, monkeypatch):
+    from genetics_viz.utils import data_availability as availability
+
+    check_sample_availability = availability.check_sample_availability
+
+    before = check_sample_availability(data_dir, "S3")
+    assert before["coverage_bigwig"] == f"S3.{CNV_TAG}.bw"
+    assert not before["coverage_corrected"]
+    build_cnv_corrected(data_dir, data_dir / "cohorts" / "DEMO", samples=("S3",))
+    after = check_sample_availability(data_dir, "S3")
+    assert after["coverage_bigwig"] == f"S3.{CNV_TAG}c.bw"
+    assert after["coverage_corrected"]
+    # Its own CN_CONFIG: the UI tests import genetics_viz again.
+    monkeypatch.setitem(availability.CN_CONFIG, "prefer_corrected", False)
+    assert (
+        check_sample_availability(data_dir, "S3")["coverage_bigwig"]
+        == f"S3.{CNV_TAG}.bw"
+    )
 
 
 def test_cn_window_keeps_flanks_of_a_short_event():

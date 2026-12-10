@@ -6,6 +6,11 @@
 # meaning, only how they are drawn.
 
 copy_number:
+  # Divide the corrected coverage (cov_b<bin>q<mapq>c: regional GC and the
+  # coverage wave SVengers fitted removed) by the corrected panel
+  # (cnv_panel/v<version>c) when that panel is there and every sample of the
+  # view has a corrected file; otherwise the raw coverage by the raw panel.
+  prefer_corrected: true
   # A bin is masked (drawn grey, not as a copy number) when the panel cannot
   # be trusted there: a median under this fraction of the expected ploidy
   # (segmental duplications, gaps, MAPQ-0 stretches) ...

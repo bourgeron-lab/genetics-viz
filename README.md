@@ -238,7 +238,7 @@ data_directory/
 │       ├── upd/      COHORT.<label>.{events,segments,members,inputs}.tsv
 │       ├── svs/wisecondorx/      COHORT_aberrations[.annotated].bed
 │       ├── coverage/ COHORT.<tag>.panel_v<version>.fit.tsv
-│       └── cnv_panel/v<version>/ (a controls cohort's copy-number panel)
+│       └── cnv_panel/v<version>/, v<version>c/ (a controls cohort's copy-number panels, raw and corrected)
 ├── families/<shards>/FID/               (same subdirectories, per family, plus:)
 │   ├── FID.pedigree.tsv
 │   ├── wombat/   FID.rare.<vep>[.annotated].<config>.tsv
@@ -247,7 +247,7 @@ data_directory/
 │   └── pedigree_edits/   (pedigree edits made in the app)
 ├── samples/<shards>/ID/
 │   ├── sequences/  ID.GRCh38_GIABv3.cram(.crai), ID.by1000.bedgraph.gz(.tbi) (WAVES)
-│   ├── coverage/   ID.cov_b<bin>q<mapq>.{bw,json}
+│   ├── coverage/   ID.cov_b<bin>q<mapq>.{bw,json}, ID.cov_b<bin>q<mapq>c.{bw,json} (GC and wave corrected)
 │   ├── str/expansionhunter/  ID.<catalog>.{vcf,json}, reviewer/
 │   ├── qc/genomeqc/          ID.<label>.{tsv,stats.txt}
 │   └── svs/vedette/          ID.filtered.vcf.gz

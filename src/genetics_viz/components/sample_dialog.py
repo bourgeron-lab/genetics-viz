@@ -85,10 +85,16 @@ def show_sample_dialog(sample_id: str) -> None:
 
             if avail.get("coverage_bigwig"):
                 # 2 x depth / the sample's autosomal median: about 2 on a
-                # normal autosome, whatever the sequencing depth.
+                # normal autosome, whatever the sequencing depth. The corrected
+                # one also has regional GC and the coverage wave divided out.
+                kind = (
+                    "normalised, GC and wave corrected"
+                    if avail.get("coverage_corrected")
+                    else "normalised"
+                )
                 tracks.append(
                     {
-                        "name": f"{sample_id} Coverage (normalised)",
+                        "name": f"{sample_id} Coverage ({kind})",
                         "type": "wig",
                         "format": "bigwig",
                         "url": f"{get_static_prefix()}/{get_sample_url(store.data_dir, sample_id)}/coverage/{avail['coverage_bigwig']}",
