@@ -1,0 +1,129 @@
+# Wording and colours of the ghfc-ngs `mei` step (MEGAnE's mobile element
+# insertions): classes, consequences, subfamily ages, transmissions, and the
+# presets of the MEI tables. The pipeline annotates each insertion; the app
+# words it, adds the gene tiers (GeneTrek) and filters.
+#
+# No pathogenicity wording: `known_pathogenic` lists ClinVar records at the
+# same site, which a common insertion nearby also matches.
+
+classes:
+  ALU:
+    label: "Alu"
+    color: "#1565c0"
+  LINE1:
+    label: "L1"
+    color: "#6a1b9a"
+  SVA:
+    label: "SVA"
+    color: "#00838f"
+
+# Most to least severe, as the pipeline ranks them.
+consequences:
+  coding:
+    label: "coding"
+    color: "#c62828"
+    meaning: "In a CDS"
+  splice_region:
+    label: "splice region"
+    color: "#d84315"
+    meaning: "In an intron, at most 50 bp from an exon"
+  utr5:
+    label: "5' UTR"
+    color: "#ef6c00"
+    meaning: "In an exon of a coding transcript, before its CDS"
+  utr3:
+    label: "3' UTR"
+    color: "#f9a825"
+    meaning: "In an exon of a coding transcript, after its CDS"
+  noncoding_exon:
+    label: "non-coding exon"
+    color: "#9e9d24"
+    meaning: "In an exon of a non-coding transcript"
+  intron:
+    label: "intron"
+    color: "#558b2f"
+    meaning: "Further into an intron"
+  upstream:
+    label: "upstream"
+    color: "#78909c"
+    meaning: "Within 1 kb upstream of a transcript's start"
+  intergenic:
+    label: "intergenic"
+    color: "#b0bec5"
+    meaning: "In or near no gencode basic transcript"
+
+subfamily_ages:
+  human_specific:
+    label: "human-specific"
+    color: "#2e7d32"
+    meaning: "L1HS, AluYa5/Ya8/Yb8/Yb9, SVA_E/F/F1: the youngest, still active"
+  young:
+    label: "young"
+    color: "#7cb342"
+    meaning: "Other AluY subfamilies, SVA_D: older, still active"
+  old:
+    label: "old"
+    color: "#9e9e9e"
+    meaning: "No longer active in humans: a de novo call from one is suspect"
+
+# The child's row of the family's transmission table.
+transmissions:
+  absent_in_parents:
+    label: "absent in parents"
+    color: "#c62828"
+    meaning: "Neither parent carries it: a de novo candidate"
+  inherited_father:
+    label: "from father"
+    color: "#1565c0"
+    meaning: "The father carries it"
+  inherited_mother:
+    label: "from mother"
+    color: "#ad1457"
+    meaning: "The mother carries it"
+  inherited_both:
+    label: "from both"
+    color: "#6a1b9a"
+    meaning: "Both parents carry it"
+  parent_uncertain:
+    label: "parent uncertain"
+    color: "#ef6c00"
+    meaning: "A parent's genotype is missing or disagrees with its own call"
+  parent_ungenotyped:
+    label: "parent ungenotyped"
+    color: "#9e9e9e"
+    meaning: "No genotyped parent at the site"
+
+# The consequences shown as "in or at a gene's exon".
+exonic: [coding, splice_region, utr5, utr3, noncoding_exon]
+
+# Presets of the family and cohort tables. A missing key keeps that filter off.
+# `max_af` caps gnomAD-SV and the long-read catalogs alike; `max_internal_af`
+# the cohort (a singleton's is 1/n, above 1% in a cohort under 100 genomes).
+presets:
+  rare_exonic:
+    label: "Rare, at an exon"
+    tooltip: "Coding, splice region, UTR or non-coding exon; below 1% in gnomAD-SV and the long-read catalogs; outside masked regions"
+    consequences: [coding, splice_region, utr5, utr3, noncoding_exon]
+    max_af: 0.01
+    hide_masked: true
+  de_novo:
+    label: "De novo candidates"
+    tooltip: "Absent in both parents, from an active subfamily, below 1% in gnomAD-SV and the long-read catalogs, outside masked regions"
+    transmissions: [absent_in_parents]
+    ages: [human_specific, young]
+    max_af: 0.01
+    hide_masked: true
+  known:
+    label: "Known pathogenic site"
+    tooltip: "A ClinVar pathogenic or likely pathogenic insertion within 50 bp"
+    known_only: true
+  rare:
+    label: "Rare"
+    tooltip: "Below 1% in gnomAD-SV and the long-read catalogs; outside masked regions"
+    max_af: 0.01
+    hide_masked: true
+  all:
+    label: "All"
+    tooltip: "Every PASS insertion"
+
+default_preset: rare_exonic

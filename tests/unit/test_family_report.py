@@ -375,3 +375,26 @@ def test_cell_line_caveats_and_methods(store, data_dir):
     # AU-X-1 has no cell line; the standalone report (no cohort) none either.
     for other in (_report(store, "AU-X-1"), _report(store, cohort=False)):
         assert not any("cell line" in f for s in other.sections for f in s.footnotes)
+
+
+def test_diagnostics_word_an_mei_and_its_validation(store, data_dir, monkeypatch):
+    from genetics_viz.utils import mei_curation as mc
+
+    monkeypatch.setattr(mc, "can_write", lambda: True)
+
+    diagnostics = data_dir / "diagnostics"
+    diagnostics.mkdir(exist_ok=True)
+    (diagnostics / "meis.tsv").write_text(
+        "FID\tVariant\tGene\tImpact\tSample\tUser\tTimestamp\tComment\tIgnore"
+        "\tDiagnostic\n"
+        "1001\tchr22:51150000:INS:ALU\tSHANK3\tcoding\tS3\tcurator"
+        "\t2026-12-10T10:00:00\t\t0\tpathogenic\n"
+    )
+    mc.save_mei_validation(
+        data_dir, family_id="1001", sample="S3", key="chr22:51150000:INS:ALU",
+        user="curator", validation="present", inheritance="de novo",
+    )  # fmt: skip
+    rows = _report(store).section("diagnostics").rows
+    mei_row = next(r for r in rows if r["kind"] == "MEI")
+    assert mei_row["finding"] == "Alu insertion at chr22:51150000 · SHANK3"
+    assert mei_row["validation"] == "S3: present (de novo)"

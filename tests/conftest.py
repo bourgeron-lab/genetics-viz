@@ -31,6 +31,7 @@ from genetics_viz.utils import (
     genetrek,
     ghfc_ngs_docs,
     login_throttle,
+    mei,
     mito,
     pipeline_params,
     report_summaries,
@@ -84,6 +85,7 @@ def _reset_globals() -> None:
     denovo.clear_denovo_cache()
     freq.clear_freq_cache()
     mito.clear_mito_cache()
+    mei.clear_mei_cache()
     change_monitor._change_callbacks.clear()
 
 

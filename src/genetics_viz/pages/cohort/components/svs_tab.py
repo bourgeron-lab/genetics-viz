@@ -27,7 +27,9 @@ from genetics_viz.components.download_button import Download, download_button
 from genetics_viz.components.tanstack_table import DataTable
 from genetics_viz.utils.export import export_filename, is_export_column, rows_to_tsv
 from genetics_viz.components.page_link import PageLink
+from genetics_viz.pages.cohort.components.mei_tab import render_mei_subtab
 from genetics_viz.pages.cohort.components.vedette_tab import render_vedette_subtab
+from genetics_viz.utils.mei import probe_family_mei
 from genetics_viz.utils.vedette import probe_vedette
 from genetics_viz.components.validation_loader import (
     add_validation_status_to_row,
@@ -68,13 +70,20 @@ _GENE_BADGE_COLUMNS = {
 }
 
 
-def probe_svs_data(data_dir: Path, family_id: str) -> bool:
-    """Check whether SVs data exists for this family (WisecondorX or Vedette)."""
+def probe_svs_data(
+    data_dir: Path, family_id: str, store: Any = None, cohort_name: str = ""
+) -> bool:
+    """Check whether SVs data exists for this family: WisecondorX, Vedette, or
+    the cohort's MEI table (with ``store``)."""
     svs_dir = get_family_path(data_dir, family_id) / "svs"
     aberrations_file = (
         svs_dir / "wisecondorx" / f"{family_id}_aberrations.annotated.bed"
     )
-    return aberrations_file.exists() or probe_vedette(data_dir, family_id)
+    return (
+        aberrations_file.exists()
+        or probe_vedette(data_dir, family_id)
+        or (store is not None and probe_family_mei(store, family_id, cohort_name))
+    )
 
 
 def render_svs_tab(
@@ -96,15 +105,18 @@ def render_svs_tab(
         selected_members: Dict with 'value' key containing list of selected member IDs
         data_table_refreshers: List to append refresh functions to
         link: The page link: the sub-tab (``svtab``), the WisecondorX call
-            types shown (``svcalls``) and the Vedette filters (``v…``)
+            types shown (``svcalls``), the Vedette filters (``v…``) and the
+            MEI filters and review (``m…``, ``meiv``)
         on_acks_changed: Called after an aneuploidy review saved something:
             a karyotype flag's acknowledgement follows
         review_listeners: The page's listeners of curation saves; the
             Aneuploidy card adds its reload
     """
     svs_dir = get_family_path(store.data_dir, family_id) / "svs"
+    # MEIs are read from the cohort's table: a family can have them alone.
+    has_mei = probe_family_mei(store, family_id, cohort_name)
 
-    if not svs_dir.exists():
+    if not svs_dir.exists() and not has_mei:
         ui.label(f"No SVs directory found at: {svs_dir}").classes(
             "text-gray-500 italic"
         )
@@ -158,27 +170,35 @@ def render_svs_tab(
         vedette_tab = ui.tab("Vedette")
         if not has_vedette:
             vedette_tab.props("disable")
+        mei_tab = ui.tab("MEI").tooltip(
+            "Mobile element insertions: Alu, L1 and SVA (mei step, MEGAnE)"
+        )
+        if not has_mei:
+            mei_tab.props("disable")
 
     # The linked sub-tab, else the first one with data.
     wcx_usable = bool(wcx_count)
-    if has_vedette and (
-        (link is not None and link.get("svtab") == "vedette") or not wcx_usable
-    ):
+    linked = link.get("svtab") if link is not None else None
+    if has_mei and (linked == "mei" or (not wcx_usable and not has_vedette)):
+        first_tab = mei_tab
+    elif has_vedette and (linked == "vedette" or not wcx_usable):
         first_tab = vedette_tab
     else:
         first_tab = wisecondorx_tab
+    default_slug = "wisecondorx" if wcx_usable else "vedette" if has_vedette else "mei"
     vedette_state = {"loaded": first_tab is vedette_tab}
+    mei_state = {"loaded": first_tab is mei_tab}
+    slugs = {"Vedette": "vedette", "MEI": "mei", "WisecondorX": "wisecondorx"}
 
     def on_subtab_change(e) -> None:
         if e.value == "Vedette" and not vedette_state["loaded"]:
             vedette_state["loaded"] = True
             vedette_content.refresh()
+        if e.value == "MEI" and not mei_state["loaded"]:
+            mei_state["loaded"] = True
+            mei_content.refresh()
         if link is not None:
-            link.set(
-                "svtab",
-                "vedette" if e.value == "Vedette" else "wisecondorx",
-                default="vedette" if not wcx_usable else "wisecondorx",
-            )
+            link.set("svtab", slugs.get(e.value, "wisecondorx"), default=default_slug)
             link.push()
 
     svs_subtabs.on_value_change(on_subtab_change)
@@ -203,6 +223,26 @@ def render_svs_tab(
                     )
 
             vedette_content()
+
+        with ui.tab_panel(mei_tab):
+            # Built on first view: the cohort's table is read off-thread.
+            @ui.refreshable
+            def mei_content() -> None:
+                if not has_mei:
+                    ui.label("No MEI table for this family's cohort").classes(
+                        "text-gray-500 italic"
+                    )
+                elif mei_state["loaded"]:
+                    render_mei_subtab(
+                        store=store,
+                        family_id=family_id,
+                        cohort_name=cohort_name,
+                        selected_members=selected_members,
+                        data_table_refreshers=data_table_refreshers,
+                        link=link,
+                    )
+
+            mei_content()
 
         # WisecondorX subtab
         with ui.tab_panel(wisecondorx_tab):

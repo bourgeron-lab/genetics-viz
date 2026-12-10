@@ -193,8 +193,8 @@ async def diagnostic_all_page() -> None:
                             row["ImpactBadges"] = [
                                 {"label": info["label"], "color": info["color"]}
                             ]
-                        elif row_type in ("UPD", "Aneuploidy", "MT"):
-                            # UPD, aneuploidy, MT: which step pointed at it
+                        elif row_type in ("UPD", "Aneuploidy", "MT", "MEI"):
+                            # UPD, aneuploidy, MT, MEI: which step pointed at it
                             row["ImpactBadges"] = [
                                 {"label": impact_str, "color": TYPE_COLORS[row_type]}
                             ]
