@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-11
+
 ### Added
 - **Noisy libraries in the MEI views** (ghfc-ngs#133): the step now flags a sample whose library gives far more private insertions than the cohort's others (`sample_flag` `private_excess` on its rows, its counts in `<cohort>.<label>.samples.tsv`).
   - A **Library** column shows a "noisy library" badge on its rows; the review dialog says why.
