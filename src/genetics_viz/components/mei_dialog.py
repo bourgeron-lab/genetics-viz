@@ -170,6 +170,12 @@ def facts(row: Dict[str, Any]) -> List[tuple]:
         ),
         ("Known pathogenic", row.get("known_pathogenic") or ""),
         (
+            "Library",
+            mei.sample_flag_info(row["sample_flag"])["meaning"]
+            if row.get("sample_flag")
+            else "",
+        ),
+        (
             "Pipeline score",
             f"{row['composite_score']:g}" if row.get("composite_score") else "",
         ),

@@ -129,6 +129,36 @@ def test_presets(cohort):
     assert len(keys("all")) == len(rows)
 
 
+def test_a_noisy_library_is_badged_and_kept_off_the_de_novo_preset(cohort):
+    rows = _rows(cohort)
+    s5 = next(r for r in rows if r["sample"] == "S5")
+    assert s5["sample_flag"] == "private_excess"
+    assert s5["sample_flag_badges"][0]["label"] == "noisy library"
+    assert next(r for r in rows if r["sample"] == "S3")["sample_flag_badges"] == []
+    # The same de novo Alu in a flagged library is left out by the preset only.
+    s3 = next(r for r in rows if r["sample"] == "S3" and r["mei_class"] == "ALU")
+    noisy = {**s3, "sample_flag": "private_excess"}
+    assert mei.apply_filters([s3, noisy], mei.MeiFilters.preset("de_novo")) == [s3]
+    assert len(mei.apply_filters([s3, noisy], mei.MeiFilters.preset("rare"))) == 2
+    assert mei.apply_filters([noisy], mei.MeiFilters(hide_noisy=True)) == []
+
+
+def test_reading_the_samples_table(cohort, tmp_path):
+    noisy = mei.read_noisy(mei.samples_path(cohort, datagen.MEI_LABEL))
+    assert noisy == {"S5": {"pass_calls": 2300, "private_calls": 560}}
+    assert "560 of its 2,300 insertions" in mei.noisy_text("S5", noisy["S5"])
+    assert "noisy library" in mei.noisy_text("S5", None)
+    # A table scored before ghfc-ngs #133 has no samples table, nor the column.
+    assert mei.read_noisy(tmp_path / "missing.tsv") == {}
+    old = datagen.write_tsv(
+        tmp_path / "old.tsv.gz",
+        [c for c in datagen.MEI_COLUMNS if c != "sample_flag"],
+        [r[:-2] + r[-1:] for r in datagen.MEI_ROWS],
+        gz=True,
+    )
+    assert all(r["sample_flag"] is None for r in mei.read_candidates(old))
+
+
 def test_members_and_genesets(cohort):
     rows = _rows(cohort)
     only_s1 = mei.apply_filters(rows, mei.MeiFilters(), samples={"S1"})
@@ -178,6 +208,11 @@ def test_filters_round_trip_through_the_link():
     back = mei.filters_from_params(get, get_list)
     assert (back.classes, back.max_af, back.max_internal_af) == (["SVA"], 0.05, 0.2)
     assert back.hide_masked and back.genesets == ["hc_ndd_v7"]
+    assert not back.hide_noisy
+    assert mei.filters_to_params(preset)["mpre"] == "de_novo" and preset.hide_noisy
+    custom = mei.filters_to_params(mei.MeiFilters(hide_noisy=True))
+    assert custom["mnoisy"] == "1"
+    assert mei.filters_from_params(custom.get, custom.get).hide_noisy
     # PageLink.get_list is None for a key the link does not set.
     default = mei.filters_from_params(lambda k: None, lambda k: None)
     assert default.matches_preset(mei.default_preset())

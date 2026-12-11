@@ -59,6 +59,8 @@ async def test_family_mei_subtab_opens_on_rare_exonic_insertions(
     assert table["rows"][0]["known_pathogenic"] == "VCV000012345"
     assert table["rows"][1]["gene_symbol"] == "SHANK3"
     assert {"locus", "gene", "transmission", "Validation"} <= set(table["columns"])
+    # No member of 1001 is flagged
+    await user.should_not_see(marker="mei-noisy")
 
     n = len(tables)
     user.find(marker="mei-preset-all").click()
@@ -143,6 +145,19 @@ async def test_cohort_mei_tab(user, monkeypatch, data_dir):
     assert _keys(insertions) == [("S1", 5000), ("S3", 51150000), ("S4", 51150010)]
     assert {r["FID"] for r in insertions["rows"]} == {"1001", "1002"}
     await user.should_see(marker="cohort-mei-note")
+    # S5's library is flagged: a warning with its counts
+    await user.should_see("560 of its 2,300 insertions")
+
+
+async def test_a_noisy_library_is_named_on_its_family(user, monkeypatch, data_dir):
+    await login(user, "reader")
+    tables = capture_tables(monkeypatch)
+    await user.open("/cohort/DEMO/family/AU-X-1?tab=svs&svtab=mei&mpre=all")
+    await user.should_see("Mobile element insertions (MEGAnE)", retries=60)
+    await user.should_see(marker="mei-noisy")
+    table = await _rows_table(tables, column="locus")
+    assert table["rows"][0]["sample_flag_badges"][0]["label"] == "noisy library"
+    assert "sample_flag" in table["columns"]
 
 
 async def test_without_a_table_the_subtab_is_disabled(user, monkeypatch, data_dir):

@@ -27,6 +27,7 @@ from genetics_viz.pages.cohort.components.mei_tab import (
     make_columns,
     relations,
     render_legend,
+    render_noisy,
 )
 from genetics_viz.utils import mei
 from genetics_viz.utils.export import export_filename, rows_to_tsv
@@ -72,10 +73,14 @@ def _load(cohort: Any) -> Dict[str, Any]:
         for sid in ids:
             family_of[sid] = fid
         relation_of.update(relations(members))
+    raw = mei.read_candidates(path)
+    noisy = mei.read_noisy(mei.samples_path(cohort, label))
+    flagged = sorted({r["sample"] for r in raw if r.get("sample_flag")} | set(noisy))
     return {
         "label": label,
         "path": path,
-        "raw": mei.read_candidates(path),
+        "raw": raw,
+        "noisy": [(s, noisy.get(s)) for s in flagged],
         "family_of": family_of,
         "relation_of": relation_of,
         "members_of": members_of,
@@ -263,6 +268,7 @@ def render_cohort_mei_tab(
                     "text-red-600"
                 )
                 return
+            render_noisy(loaded.get("noisy") or [])
             rows, genes, n_matched = state["shown"]
             note = f"{n_matched:,} insertions match"
             if n_matched > MAX_ROWS:

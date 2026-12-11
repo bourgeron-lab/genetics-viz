@@ -55,6 +55,7 @@ COLUMNS: List[Tuple[str, str, bool]] = [
     ("subfamily_age", "Age", True),
     ("sample", "Carrier", True),
     ("relation", "Member", True),
+    ("sample_flag", "Library", True),
     ("gt", "GT", True),
     ("transmission", "Transmission", True),
     ("gene", "Gene", True),
@@ -83,6 +84,7 @@ NUMBER_COLUMNS = {
     "internal_af", "composite_score",
 }  # fmt: skip
 BADGE_LIST_COLUMNS = {
+    "sample_flag",
     "subfamily_age",
     "transmission",
     "consequence",
@@ -174,14 +176,35 @@ def _load(
     mei.add_gene_badges(rows, scorer)
     add_curation(rows, store.data_dir, family_id)
     rows.sort(key=mei.sort_key)
+    noisy = mei.read_noisy(mei.samples_path(cohort, label))
+    # A table's own flags stand when the samples table is missing
+    flagged = sorted(
+        {r["sample"] for r in raw if r.get("sample_flag")}
+        | (set(noisy) & set(member_ids))
+    )
     return {
         "cohort": cohort,
         "label": label,
         "path": path,
         "rows": rows,
+        "noisy": [(s, noisy.get(s)) for s in flagged],
         "members": member_ids,
         "relation_of": relation_of,
     }
+
+
+def render_noisy(noisy: List[Tuple[str, Optional[Dict[str, int]]]]) -> None:
+    """A warning per sample whose library the pipeline flagged."""
+    for sample, counts in noisy:
+        with (
+            ui.row()
+            .classes("items-center gap-2 p-2 rounded bg-orange-50 w-full no-wrap")
+            .mark("mei-noisy")
+        ):
+            ui.icon("warning", color="orange-9")
+            ui.label(mei.noisy_text(sample, counts)).classes(
+                "text-sm text-orange-900 flex-1"
+            )
 
 
 def render_legend(scorer: Any) -> None:
@@ -357,6 +380,13 @@ class FilterPanel:
                     "Centromeres and acrocentric arms, where calls are unreliable"
                 ).mark(f"{mark}-hide-masked")
                 ui.switch(
+                    "Hide noisy libraries",
+                    value=filters.hide_noisy,
+                    on_change=set_value("hide_noisy"),
+                ).props("dense").tooltip(
+                    "Samples the pipeline flagged for far too many private insertions"
+                ).mark(f"{mark}-hide-noisy")
+                ui.switch(
                     "ClinVar sites only",
                     value=filters.known_only,
                     on_change=set_value("known_only"),
@@ -467,6 +497,7 @@ def _build(
             ui.label(str(loaded["path"])).classes("text-sm text-gray-600 font-mono")
             ui.label("Label:").classes("font-semibold")
             ui.label(loaded["label"]).classes("text-sm text-gray-600 font-mono")
+        render_noisy(loaded.get("noisy") or [])
         render_legend(scorer)
 
     if not all_rows:
