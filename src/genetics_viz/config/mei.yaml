@@ -96,6 +96,15 @@ transmissions:
 # The consequences shown as "in or at a gene's exon".
 exonic: [coding, splice_region, utr5, utr3, noncoding_exon]
 
+# `sample_flag` (ghfc-ngs #133): the cohort scoring flags a sample whose
+# private calls (no other genome of the cohort has them) are far above the
+# cohort's, the mark of a chimeric or contaminated library.
+sample_flags:
+  private_excess:
+    label: "noisy library"
+    color: "#e65100"
+    meaning: "This genome has far more private insertions than the cohort's others: most of its calls are noise, so its rare and de novo insertions are not to be trusted"
+
 # Presets of the family and cohort tables. A missing key keeps that filter off.
 # `max_af` caps gnomAD-SV and the long-read catalogs alike; `max_internal_af`
 # the cohort (a singleton's is 1/n, above 1% in a cohort under 100 genomes).
@@ -108,11 +117,12 @@ presets:
     hide_masked: true
   de_novo:
     label: "De novo candidates"
-    tooltip: "Absent in both parents, from an active subfamily, below 1% in gnomAD-SV and the long-read catalogs, outside masked regions"
+    tooltip: "Absent in both parents, from an active subfamily, below 1% in gnomAD-SV and the long-read catalogs, outside masked regions, not in a noisy library"
     transmissions: [absent_in_parents]
     ages: [human_specific, young]
     max_af: 0.01
     hide_masked: true
+    hide_noisy: true
   known:
     label: "Known pathogenic site"
     tooltip: "A ClinVar pathogenic or likely pathogenic insertion within 50 bp"

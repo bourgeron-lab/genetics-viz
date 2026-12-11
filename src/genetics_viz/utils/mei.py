@@ -15,6 +15,9 @@ knows of the insertion itself (ghfc-ngs #122 to #127):
 - ``transmission`` (a child's row of its family's table), ``masked``
   (centromeres, acrocentric arms) and ``known_pathogenic`` (ClinVar VCV IDs
   within 50 bp);
+- ``sample_flag``: ``private_excess`` on every row of a sample whose library
+  the cohort scoring found noisy (#133), with its counts in
+  ``<NAME>.<label>.samples.tsv``;
 - ``composite_score``, the pipeline's ranking without genes.
 
 Every column writes ``.`` for a missing value. The gene tiers (GeneTrek) are
@@ -47,7 +50,7 @@ COLUMNS = [
     "transcript", "consequence", "location", "splice_distance", "me_strand",
     "orientation", "element_span", "element_length", "impact", "gnomad_af",
     "longread_af", "internal_af", "filter", "cn_conf", "rescue", "gt",
-    "transmission", "masked", "known_pathogenic", "composite_score",
+    "transmission", "masked", "known_pathogenic", "sample_flag", "composite_score",
 ]  # fmt: skip
 INT_COLUMNS = {"pos", "splice_distance", "element_length", "masked"}
 FLOAT_COLUMNS = {"gnomad_af", "longread_af", "internal_af", "composite_score"}
@@ -90,6 +93,10 @@ def transmission_info(code: Optional[str]) -> Dict[str, str]:
     return _info("transmissions", code)
 
 
+def sample_flag_info(code: Optional[str]) -> Dict[str, str]:
+    return _info("sample_flags", code)
+
+
 def codes(section: str) -> List[str]:
     return list(MEI_CONFIG.get(section) or {})
 
@@ -105,6 +112,53 @@ def cohort_mei_dir(cohort: Any) -> Path:
 
 def candidates_path(cohort: Any, label: str) -> Path:
     return cohort_mei_dir(cohort) / f"{cohort.name}.{label}.candidates.tsv.gz"
+
+
+def samples_path(cohort: Any, label: str) -> Path:
+    return cohort_mei_dir(cohort) / f"{cohort.name}.{label}.samples.tsv"
+
+
+def read_noisy(path: Path) -> Dict[str, Dict[str, int]]:
+    """The samples the cohort scoring flagged, with their call counts.
+
+    ``{sample: {"pass_calls": n, "private_calls": n}}`` from the samples
+    table; empty when it is missing (a table scored before ghfc-ngs #133) or
+    unreadable.
+    """
+    out: Dict[str, Dict[str, int]] = {}
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return out
+    if not lines:
+        return out
+    header = lines[0].split("\t")
+    for line in lines[1:]:
+        rec = dict(zip(header, line.split("\t")))
+        if rec.get("private_excess") != "1" or not rec.get("sample"):
+            continue
+        try:
+            out[rec["sample"]] = {
+                "pass_calls": int(rec.get("pass_calls", "0")),
+                "private_calls": int(rec.get("private_calls", "0")),
+            }
+        except ValueError:
+            continue
+    return out
+
+
+def noisy_text(sample: str, counts: Optional[Dict[str, int]]) -> str:
+    """One sentence on a flagged sample, for a banner."""
+    if counts:
+        return (
+            f"{sample}: noisy library, {counts['private_calls']:,} of its"
+            f" {counts['pass_calls']:,} insertions are found in no other genome"
+            " of the cohort. Its rare and de novo insertions are not to be trusted."
+        )
+    return (
+        f"{sample}: noisy library, far more private insertions than the cohort's"
+        " others. Its rare and de novo insertions are not to be trusted."
+    )
 
 
 def find_labels(cohort: Any) -> List[str]:
@@ -353,6 +407,9 @@ def table_rows(
             for vcv in (r.get("known_pathogenic") or "").split(",")
             if vcv
         ]
+        row["sample_flag_badges"] = (
+            _badge(sample_flag_info(r["sample_flag"])) if r.get("sample_flag") else []
+        )
         row["masked_text"] = "masked" if r.get("masked") == 1 else ""
         for col in ("gnomad_af", "longread_af", "internal_af"):
             row[f"{col}_text"] = af_text(r.get(col))
@@ -400,6 +457,8 @@ class MeiFilters:
     #: Caps the cohort's frequency.
     max_internal_af: Optional[float] = None
     hide_masked: bool = False
+    #: Leaves out the rows of samples the pipeline flagged (``sample_flag``).
+    hide_noisy: bool = False
     known_only: bool = False
     genesets: List[str] = field(default_factory=list)
     validations: List[str] = field(default_factory=list)
@@ -407,7 +466,7 @@ class MeiFilters:
     _PRESET_FIELDS = (
         "classes", "consequences", "ages", "transmissions", "max_af",
         "max_internal_af",
-        "hide_masked", "known_only",
+        "hide_masked", "hide_noisy", "known_only",
     )  # fmt: skip
 
     @classmethod
@@ -421,6 +480,7 @@ class MeiFilters:
             max_af=cfg.get("max_af"),
             max_internal_af=cfg.get("max_internal_af"),
             hide_masked=bool(cfg.get("hide_masked", False)),
+            hide_noisy=bool(cfg.get("hide_noisy", False)),
             known_only=bool(cfg.get("known_only", False)),
         )
 
@@ -459,7 +519,7 @@ _LINK_LISTS = {
     "mgs": "genesets",
     "mval": "validations",
 }
-LINK_KEYS = ("mpre", "maf", "miaf", "mmask", "mknown", *_LINK_LISTS)
+LINK_KEYS = ("mpre", "maf", "miaf", "mmask", "mnoisy", "mknown", *_LINK_LISTS)
 
 
 def filters_to_params(f: MeiFilters) -> Dict[str, Any]:
@@ -474,6 +534,7 @@ def filters_to_params(f: MeiFilters) -> Dict[str, Any]:
             "maf": "" if f.max_af is None else str(f.max_af),
             "miaf": "" if f.max_internal_af is None else str(f.max_internal_af),
             "mmask": "1" if f.hide_masked else "0",
+            "mnoisy": "1" if f.hide_noisy else "0",
             "mknown": "1" if f.known_only else "0",
             "mcls": list(f.classes),
             "mcons": list(f.consequences),
@@ -499,6 +560,7 @@ def filters_from_params(
             except ValueError:
                 setattr(f, attr, None)
         f.hide_masked = get("mmask") == "1"
+        f.hide_noisy = get("mnoisy") == "1"
         f.known_only = get("mknown") == "1"
         for key, attr in _LINK_LISTS.items():
             if attr not in ("genesets", "validations"):
@@ -538,6 +600,8 @@ def apply_filters(
         ):
             continue
         if f.hide_masked and r.get("masked") == 1:
+            continue
+        if f.hide_noisy and r.get("sample_flag"):
             continue
         if f.known_only and not r.get("known_pathogenic"):
             continue
