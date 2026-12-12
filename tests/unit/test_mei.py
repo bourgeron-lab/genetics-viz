@@ -129,6 +129,61 @@ def test_presets(cohort):
     assert len(keys("all")) == len(rows)
 
 
+def test_distance_to_an_exon_caps_intronic_insertions_only(cohort):
+    rows = _rows(cohort)
+    intronic = [r for r in rows if r["consequence"] == "intron"]
+    assert intronic and all(r["splice_distance"] == 2100 for r in intronic)
+    exonic = [r for r in rows if r["consequence"] != "intron"]
+    near = {**intronic[0], "splice_distance": 217}
+    unknown = {**intronic[0], "splice_distance": None}
+    f = mei.MeiFilters(max_splice_distance=300)
+    kept = mei.apply_filters([*rows, near, unknown], f)
+    assert kept == [*exonic, near]
+    assert len(
+        mei.apply_filters(rows, mei.MeiFilters(max_splice_distance=2100))
+    ) == len(rows)
+
+
+def test_loeuf_caps_by_the_gene(cohort):
+    rows = _rows(cohort)
+    loeuf = {datagen.SHANK3_ENSG: 0.36, "ENSG00000138688": 0.62}.get
+    kept = mei.apply_filters(rows, mei.MeiFilters(max_loeuf=0.4), loeuf_of=loeuf)
+    assert kept and {r["gene_symbol"] for r in kept} == {"SHANK3"}
+    at_cut = mei.apply_filters(rows, mei.MeiFilters(max_loeuf=0.36), loeuf_of=loeuf)
+    assert at_cut == kept
+    # A gene without a LOEUF, or no GeneTrek at all, is left out.
+    assert mei.apply_filters(rows, mei.MeiFilters(max_loeuf=2.0)) == []
+    both = mei.apply_filters(rows, mei.MeiFilters(max_loeuf=0.7), loeuf_of=loeuf)
+    assert {r["gene_symbol"] for r in both} == {"SHANK3", "BLTP1"}
+
+
+def test_the_near_exon_preset_adds_intronic_insertions_near_an_exon(cohort):
+    rows = _rows(cohort)
+    l1 = next(r for r in rows if r["consequence"] == "intron" and r["sample"] == "S3")
+    near = {**l1, "splice_distance": 217, "gnomad_af": 0.0, "longread_af": 0.0}
+    preset = mei.MeiFilters.preset("near_exon")
+    assert preset.max_splice_distance == 300 and "intron" in preset.consequences
+    assert near in mei.apply_filters([*rows, near], preset)
+    assert l1 not in mei.apply_filters(rows, preset)  # 2100 bp away
+    # The default preset still has no intronic insertion at all.
+    assert near not in mei.apply_filters([near], mei.MeiFilters.preset("rare_exonic"))
+
+
+def test_the_row_cap_keeps_the_tables_order_not_the_score(cohort):
+    raw = mei.read_candidates(mei.candidates_path(cohort, datagen.MEI_LABEL))
+    shank3 = [r for r in raw if r["gene"] == datagen.SHANK3_ENSG]
+    others = [
+        {**r, "composite_score": 99.0, "known_pathogenic": None}
+        for r in raw
+        if r["gene"] != datagen.SHANK3_ENSG
+    ]
+    scorer = Scorer()
+    top = mei.top_rows(others + shank3, len(shank3), scorer.rank, scorer.resolve)
+    # SHANK3 is the tier-1 gene; the others outscore it in the pipeline.
+    assert sorted(map(id, top)) == sorted(map(id, shank3))
+    assert mei.top_rows(raw, len(raw), scorer.rank) == raw
+
+
 def test_a_noisy_library_is_badged_and_kept_off_the_de_novo_preset(cohort):
     rows = _rows(cohort)
     s5 = next(r for r in rows if r["sample"] == "S5")
@@ -210,6 +265,15 @@ def test_filters_round_trip_through_the_link():
     assert back.hide_masked and back.genesets == ["hc_ndd_v7"]
     assert not back.hide_noisy
     assert mei.filters_to_params(preset)["mpre"] == "de_novo" and preset.hide_noisy
+    custom = mei.filters_to_params(
+        mei.MeiFilters(max_splice_distance=300, max_loeuf=0.35)
+    )
+    assert (custom["msd"], custom["mloeuf"]) == ("300", "0.35")
+    back = mei.filters_from_params(custom.get, custom.get)
+    assert (back.max_splice_distance, back.max_loeuf) == (300, 0.35)
+    assert (
+        mei.filters_to_params(mei.MeiFilters.preset("near_exon"))["mpre"] == "near_exon"
+    )
     custom = mei.filters_to_params(mei.MeiFilters(hide_noisy=True))
     assert custom["mnoisy"] == "1"
     assert mei.filters_from_params(custom.get, custom.get).hide_noisy

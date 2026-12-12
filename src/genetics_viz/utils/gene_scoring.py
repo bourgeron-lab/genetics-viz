@@ -82,6 +82,11 @@ class GeneScorer:
         symbol = self.resolve(identifier)
         return self.snapshot.members.get(symbol, frozenset()) if symbol else frozenset()
 
+    def loeuf(self, identifier: str) -> Optional[float]:
+        """gnomAD's LOEUF for the gene, None when GeneTrek has none."""
+        symbol = self.resolve(identifier)
+        return self.snapshot.loeuf.get(symbol) if symbol else None
+
     def tier(self, identifier: str) -> Optional[int]:
         tiers = [
             a

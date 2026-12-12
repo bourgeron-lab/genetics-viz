@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Insertions near an exon, and gene constraint, in the MEI views.** An intronic insertion close to an exon can disrupt a gene, but until now the views offered no way to find one among thousands of intronic calls.
+  - **"Max bp from exon"** keeps intronic insertions at most that far from an exon (the step's `splice_distance`); other consequences are kept. Link key `msd`.
+  - **"Max LOEUF"** keeps insertions in genes whose gnomAD LOEUF, from GeneTrek, is at most the value; genes without one are left out. Link key `mloeuf`.
+  - **A "Rare, at or near an exon" preset**: exonic, or intronic within 300 bp; from an active subfamily; below 1% in gnomAD-SV and the long-read catalogs; outside masked regions; not in a noisy library.
+
+### Fixed
+- **The cohort MEI tab could drop insertions in tier-1 genes when more than 5,000 rows matched.** It kept the 5,000 with the best pipeline score, which scores intronic insertions low, and only then sorted by gene tier. It now keeps the first 5,000 in the table's own order: ClinVar sites, then gene tier, consequence, rarity and score.
+
 ## [0.57.0] - 2026-12-11
 
 ### Added

@@ -4,7 +4,8 @@ The cohort's candidates table is read off-thread (cached on the file's stat),
 then filtered on the raw rows for the individuals the cohort filters leave
 and the presets and Filters card the family sub-tab has. Display rows (gene
 badges, curation) are built only for what is shown, at most
-:data:`MAX_ROWS`: a cohort of a thousand genomes holds over a million
+:data:`MAX_ROWS`, the first in the table's own order (gene tier before the
+pipeline's score): a cohort of a thousand genomes holds over a million
 insertions. Genes hit in two or more families come first. A row opens the
 same review as on the family page.
 """
@@ -137,6 +138,7 @@ def render_cohort_mei_tab(
             samples=samples,
             gene_symbols=panel.gene_symbols(),
             resolve=scorer.resolve,
+            loeuf_of=scorer.loeuf,
         )
         genes = mei.recurrent_genes(kept, family_of)
         for g in genes:
@@ -145,10 +147,7 @@ def render_cohort_mei_tab(
             if symbol:
                 g["gene_badges"][0]["label"] = symbol
         n_matched = len(kept)
-        if n_matched > MAX_ROWS:
-            kept = sorted(kept, key=lambda r: -(r.get("composite_score") or 0.0))[
-                :MAX_ROWS
-            ]
+        kept = mei.top_rows(kept, MAX_ROWS, scorer.rank, scorer.resolve)
         rows = mei.table_rows(kept, family_of, loaded["relation_of"])
         mei.add_gene_badges(rows, scorer)
         add_curation(rows, data_dir, None)
@@ -272,7 +271,7 @@ def render_cohort_mei_tab(
             rows, genes, n_matched = state["shown"]
             note = f"{n_matched:,} insertions match"
             if n_matched > MAX_ROWS:
-                note += f"; the {MAX_ROWS:,} with the best pipeline score are listed"
+                note += f"; the first {MAX_ROWS:,} in the table's order are listed"
             ui.label(
                 f"{note}; {len(genes):,} gene{'s' if len(genes) != 1 else ''} hit in"
                 " two or more families."

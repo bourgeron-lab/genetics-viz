@@ -456,6 +456,11 @@ class MeiFilters:
     max_af: Optional[float] = None
     #: Caps the cohort's frequency.
     max_internal_af: Optional[float] = None
+    #: Keeps intronic insertions at most this many bp from an exon; other
+    #: consequences pass.
+    max_splice_distance: Optional[int] = None
+    #: Keeps insertions in genes with a gnomAD LOEUF at most this (GeneTrek's).
+    max_loeuf: Optional[float] = None
     hide_masked: bool = False
     #: Leaves out the rows of samples the pipeline flagged (``sample_flag``).
     hide_noisy: bool = False
@@ -465,7 +470,7 @@ class MeiFilters:
 
     _PRESET_FIELDS = (
         "classes", "consequences", "ages", "transmissions", "max_af",
-        "max_internal_af",
+        "max_internal_af", "max_splice_distance", "max_loeuf",
         "hide_masked", "hide_noisy", "known_only",
     )  # fmt: skip
 
@@ -479,6 +484,8 @@ class MeiFilters:
             transmissions=list(cfg.get("transmissions") or []),
             max_af=cfg.get("max_af"),
             max_internal_af=cfg.get("max_internal_af"),
+            max_splice_distance=cfg.get("max_splice_distance"),
+            max_loeuf=cfg.get("max_loeuf"),
             hide_masked=bool(cfg.get("hide_masked", False)),
             hide_noisy=bool(cfg.get("hide_noisy", False)),
             known_only=bool(cfg.get("known_only", False)),
@@ -519,7 +526,17 @@ _LINK_LISTS = {
     "mgs": "genesets",
     "mval": "validations",
 }
-LINK_KEYS = ("mpre", "maf", "miaf", "mmask", "mnoisy", "mknown", *_LINK_LISTS)
+LINK_KEYS = (
+    "mpre",
+    "maf",
+    "miaf",
+    "msd",
+    "mloeuf",
+    "mmask",
+    "mnoisy",
+    "mknown",
+    *_LINK_LISTS,
+)
 
 
 def filters_to_params(f: MeiFilters) -> Dict[str, Any]:
@@ -533,6 +550,8 @@ def filters_to_params(f: MeiFilters) -> Dict[str, Any]:
             "mpre": "custom",
             "maf": "" if f.max_af is None else str(f.max_af),
             "miaf": "" if f.max_internal_af is None else str(f.max_internal_af),
+            "msd": "" if f.max_splice_distance is None else str(f.max_splice_distance),
+            "mloeuf": "" if f.max_loeuf is None else str(f.max_loeuf),
             "mmask": "1" if f.hide_masked else "0",
             "mnoisy": "1" if f.hide_noisy else "0",
             "mknown": "1" if f.known_only else "0",
@@ -554,9 +573,14 @@ def filters_from_params(
         f = MeiFilters.preset(name if name in preset_names() else default_preset())
     else:
         f = MeiFilters()
-        for key, attr in (("maf", "max_af"), ("miaf", "max_internal_af")):
+        for key, attr, kind in (
+            ("maf", "max_af", float),
+            ("miaf", "max_internal_af", float),
+            ("msd", "max_splice_distance", int),
+            ("mloeuf", "max_loeuf", float),
+        ):
             try:
-                setattr(f, attr, float(get(key)) if get(key) else None)
+                setattr(f, attr, kind(get(key)) if get(key) else None)
             except ValueError:
                 setattr(f, attr, None)
         f.hide_masked = get("mmask") == "1"
@@ -576,10 +600,13 @@ def apply_filters(
     samples: Optional[Set[str]] = None,
     gene_symbols: Optional[Set[str]] = None,
     resolve: Optional[Callable[[str], Optional[str]]] = None,
+    loeuf_of: Optional[Callable[[str], Optional[float]]] = None,
 ) -> List[Dict[str, Any]]:
     """The rows the filters keep. ``samples`` limits to those members;
     ``gene_symbols`` to insertions in those genes, by their GeneTrek symbol:
-    the row's ``gene_symbol``, else ``resolve`` of its Ensembl ID."""
+    the row's ``gene_symbol``, else ``resolve`` of its Ensembl ID.
+    ``loeuf_of`` gives a gene's LOEUF for ``max_loeuf``; without it, or for
+    a gene GeneTrek has no LOEUF for, the row is left out."""
     out = []
     for r in rows:
         if samples is not None and r.get("sample") not in samples:
@@ -599,6 +626,15 @@ def apply_filters(
             and (r.get("internal_af") or 0.0) > f.max_internal_af
         ):
             continue
+        if f.max_splice_distance is not None and r.get("consequence") == "intron":
+            distance = r.get("splice_distance")
+            if distance is None or distance > f.max_splice_distance:
+                continue
+        if f.max_loeuf is not None:
+            gene = r.get("gene")
+            value = loeuf_of(gene) if loeuf_of and gene else None
+            if value is None or value > f.max_loeuf:
+                continue
         if f.hide_masked and r.get("masked") == 1:
             continue
         if f.hide_noisy and r.get("sample_flag"):
@@ -623,14 +659,42 @@ def _symbol(
 def sort_key(row: Dict[str, Any]) -> Tuple:
     """Known pathogenic site first, then the gene's tier, the consequence,
     rarity and the pipeline's score."""
+    return _priority(row, row.get("gene_rank") or 0)
+
+
+def _priority(row: Dict[str, Any], gene_rank: int) -> Tuple:
     cons = row.get("consequence")
     return (
         0 if row.get("known_pathogenic") else 1,
-        -(row.get("gene_rank") or 0),
+        -gene_rank,
         CONSEQUENCES.index(cons) if cons in CONSEQUENCES else len(CONSEQUENCES),
-        row.get("max_af") or 0.0,
+        max_af(row),
         -(row.get("composite_score") or 0.0),
     )
+
+
+def top_rows(
+    rows: List[Dict[str, Any]],
+    limit: int,
+    gene_rank: Callable[[str], int],
+    resolve: Optional[Callable[[str], Optional[str]]] = None,
+) -> List[Dict[str, Any]]:
+    """The first ``limit`` rows in the table's own order (:func:`sort_key`),
+    ``gene_rank`` taking a GeneTrek symbol. A cap by the pipeline's score
+    alone drops insertions in tier-1 genes it scores low, intronic ones most."""
+    if len(rows) <= limit:
+        return list(rows)
+    ranks: Dict[str, int] = {}
+
+    def rank(row: Dict[str, Any]) -> int:
+        symbol = _symbol(row, resolve)
+        if not symbol:
+            return 0
+        if symbol not in ranks:
+            ranks[symbol] = gene_rank(symbol)
+        return ranks[symbol]
+
+    return sorted(rows, key=lambda r: _priority(r, rank(r)))[:limit]
 
 
 def recurrent_genes(

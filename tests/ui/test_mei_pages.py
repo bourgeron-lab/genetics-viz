@@ -68,6 +68,14 @@ async def test_family_mei_subtab_opens_on_rare_exonic_insertions(
     n = len(tables)
     user.find(marker="mei-preset-de_novo").click()
     assert _keys(await _rows_table(tables, n, column="locus")) == [("S3", 51150000)]
+    # Near an exon: the intronic L1 is 2,100 bp away, so still left out.
+    n = len(tables)
+    user.find(marker="mei-preset-near_exon").click()
+    near = await _rows_table(tables, n, column="locus")
+    assert ("S3", 51150000) in _keys(near)
+    assert all(r["consequence"] != "intron" for r in near["rows"])
+    await user.should_see(marker="mei-max-splice-distance")
+    await user.should_see(marker="mei-max-loeuf")
 
 
 async def test_review_from_the_link_and_a_curator_validation(

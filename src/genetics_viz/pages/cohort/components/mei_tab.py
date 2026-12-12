@@ -241,6 +241,7 @@ class FilterPanel:
         mark: str,
     ) -> None:
         self.filters = filters
+        self.scorer = scorer
         self.genesets = geneset_sources(data_dir, scorer)
         self.geneset_state = {"value": list(filters.genesets)}
         self.validation_state = {"value": list(filters.validations or FILTER_STATUSES)}
@@ -267,7 +268,11 @@ class FilterPanel:
         self, rows: List[Dict[str, Any]], samples: Optional[set]
     ) -> List[Dict[str, Any]]:
         kept = mei.apply_filters(
-            rows, self.filters, samples=samples, gene_symbols=self.gene_symbols()
+            rows,
+            self.filters,
+            samples=samples,
+            gene_symbols=self.gene_symbols(),
+            loeuf_of=self.scorer.loeuf,
         )
         return filter_by_status(kept, self.filters.validations)
 
@@ -311,8 +316,10 @@ class FilterPanel:
         def set_value(attr: str) -> Callable[[Any], None]:
             def handler(e: Any) -> None:
                 value = e.value
-                if attr in ("max_af", "max_internal_af"):
+                if attr in ("max_af", "max_internal_af", "max_loeuf"):
                     value = None if value in (None, "") else float(value)
+                elif attr == "max_splice_distance":
+                    value = None if value in (None, "") else int(value)
                 setattr(filters, attr, value)
                 self.changed()
 
@@ -372,6 +379,29 @@ class FilterPanel:
                     "At most this in the cohort: a singleton's is 1 / the genomes"
                     " called"
                 ).mark(f"{mark}-max-internal-af")
+                ui.number(
+                    "Max bp from exon",
+                    value=filters.max_splice_distance,
+                    min=0,
+                    step=50,
+                    format="%d",
+                    on_change=set_value("max_splice_distance"),
+                ).props("dense outlined debounce=600").classes("w-36").tooltip(
+                    "Intronic insertions at most this far from an exon; other"
+                    " consequences are kept"
+                ).mark(f"{mark}-max-splice-distance")
+                ui.number(
+                    "Max LOEUF",
+                    value=filters.max_loeuf,
+                    min=0,
+                    max=2,
+                    step=0.05,
+                    on_change=set_value("max_loeuf"),
+                ).props("dense outlined debounce=600").classes("w-32").tooltip(
+                    "Genes with a gnomAD LOEUF at most this (GeneTrek's): 0.35 is"
+                    " a usual cut for loss-of-function intolerance. Genes without"
+                    " one are left out"
+                ).mark(f"{mark}-max-loeuf")
                 ui.switch(
                     "Hide masked regions",
                     value=filters.hide_masked,

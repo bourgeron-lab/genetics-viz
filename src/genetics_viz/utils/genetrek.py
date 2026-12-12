@@ -73,6 +73,8 @@ _INFO_COLUMNS = {
     "37365347_autism_or": "Autism OR",
     "gtex_v11_brain_max_tpm": "Brain TPM",
 }
+#: gnomAD's LOEUF, kept as a number for the MEI view's constraint filter.
+_LOEUF_COLUMN = "loeuf"
 #: GeneTrek's category for mode-of-inheritance fields.
 INHERITANCE_CATEGORY = "Inheritance"
 
@@ -158,6 +160,8 @@ class GenetrekSnapshot:
     #: geneset name -> its member symbols.
     set_members: Dict[str, FrozenSet[str]] = field(default_factory=dict)
     info: Dict[str, GeneInfo] = field(default_factory=dict)
+    #: symbol -> gnomAD LOEUF, for the genes that have one.
+    loeuf: Dict[str, float] = field(default_factory=dict)
     #: Upper-cased identifier -> current symbol, one map per layer.
     by_symbol: Dict[str, str] = field(default_factory=dict)
     by_ensg: Dict[str, str] = field(default_factory=dict)
@@ -357,6 +361,12 @@ def build_snapshot(
         if names[i] or values or inheritance:
             info[sym] = GeneInfo(sym, names[i] or "", values, inheritance)
 
+    loeuf: Dict[str, float] = {}
+    if _LOEUF_COLUMN in df.columns:
+        for sym, value in zip(symbols, _column_values(df[_LOEUF_COLUMN])):
+            if isinstance(value, (int, float)):
+                loeuf[sym] = float(value)
+
     return GenetrekSnapshot(
         release=release,
         fetched_at=fetched_at,
@@ -366,6 +376,7 @@ def build_snapshot(
         members=members,
         set_members=set_members,
         info=info,
+        loeuf=loeuf,
         by_symbol=by_symbol,
         by_ensg=by_ensg,
         by_prev=by_prev,
