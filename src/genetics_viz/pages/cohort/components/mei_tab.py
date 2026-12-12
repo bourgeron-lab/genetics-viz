@@ -64,6 +64,9 @@ COLUMNS: List[Tuple[str, str, bool]] = [
     ("splice_distance", "Splice distance", False),
     ("orientation", "Orientation", True),
     ("element_length", "Length", True),
+    ("full_length", "Full length", True),
+    ("tsd_length", "TSD (bp)", False),
+    ("polya", "Poly(A)", False),
     ("gnomad_af", "gnomAD-SV AF", True),
     ("longread_af", "Long-read AF", True),
     ("internal_af", "Cohort AF", True),
@@ -80,7 +83,7 @@ COLUMNS: List[Tuple[str, str, bool]] = [
     ("Diagnostic", "Diagnostic", True),
 ]
 NUMBER_COLUMNS = {
-    "splice_distance", "element_length", "gnomad_af", "longread_af",
+    "splice_distance", "element_length", "tsd_length", "gnomad_af", "longread_af",
     "internal_af", "composite_score",
 }  # fmt: skip
 BADGE_LIST_COLUMNS = {
@@ -416,6 +419,15 @@ class FilterPanel:
                 ).props("dense").tooltip(
                     "Samples the pipeline flagged for far too many private insertions"
                 ).mark(f"{mark}-hide-noisy")
+                ui.switch(
+                    "Hide 5'-truncated L1",
+                    value=filters.hide_truncated_l1,
+                    on_change=set_value("hide_truncated_l1"),
+                ).props("dense").tooltip(
+                    "L1 insertions that stop short of the element's 5' end; a full-length"
+                    " L1 brings its own promoter and splice sites. Alu, SVA and L1s the"
+                    " pipeline could not tell are kept"
+                ).mark(f"{mark}-hide-truncated-l1")
                 ui.switch(
                     "ClinVar sites only",
                     value=filters.known_only,

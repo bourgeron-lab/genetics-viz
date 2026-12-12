@@ -137,6 +137,13 @@ def facts(row: Dict[str, Any]) -> List[tuple]:
             join(
                 f"consensus {row['element_span']}" if row.get("element_span") else "",
                 f"{row['element_length']} bp" if row.get("element_length") else "",
+                {"yes": "full length", "no": "5' truncated"}.get(
+                    row.get("full_length") or "", ""
+                ),
+                f"TSD {row['tsd_length']} bp" if row.get("tsd_length") else "",
+                {"yes": "poly(A) tail", "no": "no poly(A) tail"}.get(
+                    row.get("polya") or "", ""
+                ),
             ),
         ),
         (

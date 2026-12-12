@@ -10,7 +10,9 @@ knows of the insertion itself (ghfc-ngs #122 to #127):
 - the gene: ``gene`` (an Ensembl ID), ``transcript``, ``consequence`` (coding
   to intergenic), ``location``, ``splice_distance``;
 - the element: ``subfamily``, ``subfamily_age``, ``me_strand``,
-  ``orientation`` (to the transcript), ``element_span``, ``element_length``;
+  ``orientation`` (to the transcript), ``element_span``, ``element_length``,
+  ``full_length`` (an L1 reaching its 5' end), ``tsd_length`` (the target-site
+  duplication) and ``polya`` (the poly-A tail), ghfc-ngs #137 and after;
 - the call: ``gt``, ``cn_conf``, ``rescue``, ``filter``;
 - ``transmission`` (a child's row of its family's table), ``masked``
   (centromeres, acrocentric arms) and ``known_pathogenic`` (ClinVar VCV IDs
@@ -48,11 +50,12 @@ MEI_SUBDIR = Path("mei") / "megane"
 COLUMNS = [
     "sample", "chrom", "pos", "mei_class", "subfamily", "subfamily_age", "gene",
     "transcript", "consequence", "location", "splice_distance", "me_strand",
-    "orientation", "element_span", "element_length", "impact", "gnomad_af",
-    "longread_af", "internal_af", "filter", "cn_conf", "rescue", "gt",
-    "transmission", "masked", "known_pathogenic", "sample_flag", "composite_score",
+    "orientation", "element_span", "element_length", "full_length", "tsd_length",
+    "polya", "impact", "gnomad_af", "longread_af", "internal_af", "filter",
+    "cn_conf", "rescue", "gt", "transmission", "masked", "known_pathogenic",
+    "sample_flag", "composite_score",
 ]  # fmt: skip
-INT_COLUMNS = {"pos", "splice_distance", "element_length", "masked"}
+INT_COLUMNS = {"pos", "splice_distance", "element_length", "tsd_length", "masked"}
 FLOAT_COLUMNS = {"gnomad_af", "longread_af", "internal_af", "composite_score"}
 #: Columns a table written before a ghfc-ngs release lacks are read as missing.
 REQUIRED = ("sample", "chrom", "pos", "mei_class")
@@ -464,6 +467,9 @@ class MeiFilters:
     hide_masked: bool = False
     #: Leaves out the rows of samples the pipeline flagged (``sample_flag``).
     hide_noisy: bool = False
+    #: Leaves out L1 insertions the pipeline found 5' truncated (``full_length``
+    #: ``no``); other classes, and L1s it could not tell, pass.
+    hide_truncated_l1: bool = False
     known_only: bool = False
     genesets: List[str] = field(default_factory=list)
     validations: List[str] = field(default_factory=list)
@@ -471,7 +477,7 @@ class MeiFilters:
     _PRESET_FIELDS = (
         "classes", "consequences", "ages", "transmissions", "max_af",
         "max_internal_af", "max_splice_distance", "max_loeuf",
-        "hide_masked", "hide_noisy", "known_only",
+        "hide_masked", "hide_noisy", "hide_truncated_l1", "known_only",
     )  # fmt: skip
 
     @classmethod
@@ -488,6 +494,7 @@ class MeiFilters:
             max_loeuf=cfg.get("max_loeuf"),
             hide_masked=bool(cfg.get("hide_masked", False)),
             hide_noisy=bool(cfg.get("hide_noisy", False)),
+            hide_truncated_l1=bool(cfg.get("hide_truncated_l1", False)),
             known_only=bool(cfg.get("known_only", False)),
         )
 
@@ -534,6 +541,7 @@ LINK_KEYS = (
     "mloeuf",
     "mmask",
     "mnoisy",
+    "mtrunc",
     "mknown",
     *_LINK_LISTS,
 )
@@ -554,6 +562,7 @@ def filters_to_params(f: MeiFilters) -> Dict[str, Any]:
             "mloeuf": "" if f.max_loeuf is None else str(f.max_loeuf),
             "mmask": "1" if f.hide_masked else "0",
             "mnoisy": "1" if f.hide_noisy else "0",
+            "mtrunc": "1" if f.hide_truncated_l1 else "0",
             "mknown": "1" if f.known_only else "0",
             "mcls": list(f.classes),
             "mcons": list(f.consequences),
@@ -585,6 +594,7 @@ def filters_from_params(
                 setattr(f, attr, None)
         f.hide_masked = get("mmask") == "1"
         f.hide_noisy = get("mnoisy") == "1"
+        f.hide_truncated_l1 = get("mtrunc") == "1"
         f.known_only = get("mknown") == "1"
         for key, attr in _LINK_LISTS.items():
             if attr not in ("genesets", "validations"):
@@ -638,6 +648,12 @@ def apply_filters(
         if f.hide_masked and r.get("masked") == 1:
             continue
         if f.hide_noisy and r.get("sample_flag"):
+            continue
+        if (
+            f.hide_truncated_l1
+            and r.get("mei_class") == "LINE1"
+            and r.get("full_length") == "no"
+        ):
             continue
         if f.known_only and not r.get("known_pathogenic"):
             continue

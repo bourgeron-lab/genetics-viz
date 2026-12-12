@@ -82,6 +82,42 @@ def test_reading_types_values_and_dots(cohort):
     )
     assert first["splice_distance"] is None and first["known_pathogenic"] is None
     assert raw[1]["splice_distance"] == 2100
+    assert (first["full_length"], first["tsd_length"], first["polya"]) == (
+        None,
+        15,
+        "yes",
+    )
+    assert (raw[1]["full_length"], raw[2]["tsd_length"], raw[2]["polya"]) == (
+        "no",
+        0,
+        None,
+    )
+
+
+def test_a_table_before_the_l1_columns_reads_them_as_missing(tmp_path):
+    cols = [
+        c
+        for c in datagen.MEI_COLUMNS
+        if c not in ("full_length", "tsd_length", "polya")
+    ]
+    row = [v for c, v in zip(datagen.MEI_COLUMNS, datagen.MEI_ROWS[1]) if c in cols]
+    path = datagen.write_tsv(tmp_path / "old.tsv.gz", cols, [row], gz=True)
+    (old,) = mei.read_candidates(path)
+    assert old["element_length"] == 932
+    assert (old["full_length"], old["tsd_length"], old["polya"]) == (None, None, None)
+
+
+def test_hiding_truncated_l1_keeps_other_classes_and_unknowns(cohort):
+    rows = _rows(cohort)
+    l1 = next(r for r in rows if r["mei_class"] == "LINE1")
+    alu = next(r for r in rows if r["mei_class"] == "ALU")
+    full = {**l1, "full_length": "yes"}
+    unknown = {**l1, "full_length": None}
+    kept = mei.apply_filters(
+        [l1, full, unknown, alu], mei.MeiFilters(hide_truncated_l1=True)
+    )
+    assert kept == [full, unknown, alu]
+    assert len(mei.apply_filters([l1, full], mei.MeiFilters())) == 2
 
 
 def test_a_table_missing_a_required_column_is_refused(tmp_path):
@@ -274,6 +310,10 @@ def test_filters_round_trip_through_the_link():
     assert (
         mei.filters_to_params(mei.MeiFilters.preset("near_exon"))["mpre"] == "near_exon"
     )
+    custom = mei.filters_to_params(mei.MeiFilters(hide_truncated_l1=True))
+    assert custom["mpre"] == "custom" and custom["mtrunc"] == "1"
+    assert mei.filters_from_params(custom.get, custom.get).hide_truncated_l1
+    assert not mei.filters_from_params(lambda k: None, lambda k: None).hide_truncated_l1
     custom = mei.filters_to_params(mei.MeiFilters(hide_noisy=True))
     assert custom["mnoisy"] == "1"
     assert mei.filters_from_params(custom.get, custom.get).hide_noisy
