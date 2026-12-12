@@ -76,6 +76,23 @@ async def test_family_mei_subtab_opens_on_rare_exonic_insertions(
     assert all(r["consequence"] != "intron" for r in near["rows"])
     await user.should_see(marker="mei-max-splice-distance")
     await user.should_see(marker="mei-max-loeuf")
+    # The truncated L1 (S3's, inherited): the switch leaves it out, the Alu stays.
+    user.find(marker="mei-preset-all").click()
+    n = len(tables)
+    user.find(marker="mei-hide-truncated-l1").click()
+    kept = _keys(await _rows_table(tables, n, column="locus"))
+    assert ("S3", 1000000) not in kept and ("S3", 51150000) in kept
+
+
+async def test_the_review_tells_full_length_tsd_and_poly_a(user, monkeypatch, data_dir):
+    await login(user, "reader")
+    await user.open(
+        "/cohort/DEMO/family/1001?tab=svs&svtab=mei&meiv=S3:chr2:1000000:LINE1"
+    )
+    await user.should_see(marker="mei-dialog", retries=60)
+    await user.should_see("5' truncated", retries=10)
+    await user.should_see("TSD 12 bp")
+    await user.should_see("poly(A) tail")
 
 
 async def test_review_from_the_link_and_a_curator_validation(
