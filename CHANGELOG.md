@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-12
+
 ### Added
 - **Insertions near an exon, and gene constraint, in the MEI views.** An intronic insertion close to an exon can disrupt a gene, but until now the views offered no way to find one among thousands of intronic calls.
   - **"Max bp from exon"** keeps intronic insertions at most that far from an exon (the step's `splice_distance`); other consequences are kept. Link key `msd`.
