@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-12
+
 ### Added
 - **Full-length L1, target-site duplication and poly(A) in the MEI views** (ghfc-ngs#137 and #138). A full-length L1 carries its own promoter and splice sites, and a target-site duplication with a poly(A) tail mark an insertion made the way L1, Alu and SVA insert themselves.
   - **New columns**: "Full length" (shown) and, under the column menu, "TSD (bp)" and "Poly(A)", from the step's `full_length`, `tsd_length` and `polya`. Tables written before them leave the columns empty.
