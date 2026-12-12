@@ -37,6 +37,9 @@ def test_catalog_membership_and_info(snapshot):
     assert dict(info.values)["Autism OR"] == "24.4"
     assert dict(info.values)["Brain TPM"] == "61.3"
     assert "Autism OR" not in dict(snapshot.info["BLTP1"].values)  # null: left out
+    # LOEUF kept as a number too, for the MEI view's filter; null: absent.
+    assert snapshot.loeuf["SHANK3"] == pytest.approx(0.36)
+    assert "XRG" not in snapshot.loeuf
     assert [f.name for f in snapshot.inheritance_fields] == [
         "inheritance",
         "inheritance_panelapp_t",

@@ -115,6 +115,15 @@ presets:
     consequences: [coding, splice_region, utr5, utr3, noncoding_exon]
     max_af: 0.01
     hide_masked: true
+  near_exon:
+    label: "Rare, at or near an exon"
+    tooltip: "At an exon, or in an intron at most 300 bp from one; from an active subfamily; below 1% in gnomAD-SV and the long-read catalogs; outside masked regions; not in a noisy library. For a gene's own constraint add a LOEUF cap or a gene set"
+    consequences: [coding, splice_region, utr5, utr3, noncoding_exon, intron]
+    max_splice_distance: 300
+    ages: [human_specific, young]
+    max_af: 0.01
+    hide_masked: true
+    hide_noisy: true
   de_novo:
     label: "De novo candidates"
     tooltip: "Absent in both parents, from an active subfamily, below 1% in gnomAD-SV and the long-read catalogs, outside masked regions, not in a noisy library"
