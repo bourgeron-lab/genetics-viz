@@ -243,11 +243,16 @@ async def test_a_swap_with_another_family_is_saved_for_both(user, data_dir):
     await user.should_see("ghfc-ngs needs --clean-stale-families")
     user.find(marker="ped-comment").type("S6 and S4 were swapped at the lab")
     await wait_for(lambda: _one(user, "ped-save").enabled)
+    page = user.client
     user.find(marker="ped-save").click()
     await wait_for(lambda: len(pe.read_edit_index(data_dir)) == 2)
     text = (data_dir / DEMO).read_text()
     assert "AU-X-1\tS4\tS5\t0\t2\t1" in text and "1002\tS6\t0\t0\t2.0\t-9.0" in text
     assert {r.rerun for r in pe.read_edit_index(data_dir)} == {pe.RERUN_CLEAN}
+    # The family page reloads once the cohorts are re-read (in a thread),
+    # after the edit is written: wait for it, or a slow reload lands after the
+    # cohort page below opens and takes the user back to the family.
+    await wait_for(lambda: user.client is not page, tries=SLOW * 2)
 
     # The cohort's Workflow tab lists both, for the clean. A fresh cached
     # parameters reference: the tab reads it instead of fetching GitHub.
