@@ -98,13 +98,29 @@ def test_a_table_before_the_l1_columns_reads_them_as_missing(tmp_path):
     cols = [
         c
         for c in datagen.MEI_COLUMNS
-        if c not in ("full_length", "tsd_length", "polya")
+        if c not in ("full_length", "tsd_length", "polya", "worst_consequence")
     ]
     row = [v for c, v in zip(datagen.MEI_COLUMNS, datagen.MEI_ROWS[1]) if c in cols]
     path = datagen.write_tsv(tmp_path / "old.tsv.gz", cols, [row], gz=True)
     (old,) = mei.read_candidates(path)
     assert old["element_length"] == 932
     assert (old["full_length"], old["tsd_length"], old["polya"]) == (None, None, None)
+    assert old["worst_consequence"] is None
+    assert mei.worse_elsewhere(old) == []
+
+
+def test_a_worse_consequence_on_another_transcript_gets_a_badge(cohort):
+    rows = _rows(cohort)
+    l1 = next(r for r in rows if r["mei_class"] == "LINE1")
+    assert (l1["consequence"], l1["worst_consequence"]) == ("intron", "utr5")
+    (badge,) = l1["other_transcript_badges"]
+    assert l1["other_transcript"] == badge["label"]
+    assert badge["label"] == mei.consequence_info("utr5")["label"]
+    assert "another transcript" in badge["tooltip"]
+    # The same consequence on the reported transcript: nothing to show
+    coding = next(r for r in rows if r["consequence"] == "coding")
+    assert coding["worst_consequence"] == "coding"
+    assert (coding["other_transcript"], coding["other_transcript_badges"]) == ("", [])
 
 
 def test_hiding_truncated_l1_keeps_other_classes_and_unknowns(cohort):

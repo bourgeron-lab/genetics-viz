@@ -10,6 +10,8 @@ import pytest
 from nicegui import ui
 from ui_helpers import capture_tables, login
 
+from genetics_viz.utils import mei
+
 
 @pytest.fixture
 def data_dir(tmp_path):
@@ -93,6 +95,10 @@ async def test_the_review_tells_full_length_tsd_and_poly_a(user, monkeypatch, da
     await user.should_see("5' truncated", retries=10)
     await user.should_see("TSD 12 bp")
     await user.should_see("poly(A) tail")
+    # Intronic on the MANE transcript, in a minor transcript's 5' UTR
+    await user.should_see(
+        mei.consequence_info("utr5")["label"] + " on another transcript"
+    )
 
 
 async def test_review_from_the_link_and_a_curator_validation(

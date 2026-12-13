@@ -8,7 +8,9 @@ knows of the insertion itself (ghfc-ngs #122 to #127):
 - frequencies: ``gnomad_af`` (gnomAD-SV), ``longread_af`` (HGSVC3 and the 1000
   Genomes ONT panel), ``internal_af`` (the cohort);
 - the gene: ``gene`` (an Ensembl ID), ``transcript``, ``consequence`` (coding
-  to intergenic), ``location``, ``splice_distance``;
+  to intergenic), ``location``, ``splice_distance``; since ghfc-ngs #139 these
+  follow the gene's MANE Select transcript, and ``worst_consequence`` is the
+  most severe over every transcript;
 - the element: ``subfamily``, ``subfamily_age``, ``me_strand``,
   ``orientation`` (to the transcript), ``element_span``, ``element_length``,
   ``full_length`` (an L1 reaching its 5' end), ``tsd_length`` (the target-site
@@ -49,8 +51,8 @@ MEI_SUBDIR = Path("mei") / "megane"
 
 COLUMNS = [
     "sample", "chrom", "pos", "mei_class", "subfamily", "subfamily_age", "gene",
-    "transcript", "consequence", "location", "splice_distance", "me_strand",
-    "orientation", "element_span", "element_length", "full_length", "tsd_length",
+    "transcript", "consequence", "location", "splice_distance",
+    "worst_consequence", "me_strand", "orientation", "element_span", "element_length", "full_length", "tsd_length",
     "polya", "impact", "gnomad_af", "longread_af", "internal_af", "filter",
     "cn_conf", "rescue", "gt", "transmission", "masked", "known_pathogenic",
     "sample_flag", "composite_score",
@@ -358,6 +360,23 @@ def max_af(row: Dict[str, Any]) -> float:
     return max(row.get("gnomad_af") or 0.0, row.get("longread_af") or 0.0)
 
 
+def worse_elsewhere(row: Dict[str, Any]) -> List[Dict[str, str]]:
+    """A badge of ``worst_consequence`` when another transcript has a more
+    severe consequence than the one reported (ghfc-ngs #139), else none."""
+    worst = row.get("worst_consequence")
+    if not worst or worst == row.get("consequence"):
+        return []
+    info = consequence_info(worst)
+    return [
+        {
+            "label": info["label"],
+            "color": info["color"],
+            "tooltip": f"{info['label']} on another transcript than the one"
+            " reported (MANE Select when the insertion is on it)",
+        }
+    ]
+
+
 def _badge(info: Dict[str, str]) -> List[Dict[str, str]]:
     return [
         {"label": info["label"], "color": info["color"], "tooltip": info["meaning"]}
@@ -390,6 +409,13 @@ def table_rows(
         row["class"] = class_info(r["mei_class"])["label"]
         row["consequence_badges"] = (
             _badge(consequence_info(r["consequence"])) if r.get("consequence") else []
+        )
+        # Its own field: the table prints a cell's value when it has no badge
+        row["other_transcript_badges"] = worse_elsewhere(r)
+        row["other_transcript"] = (
+            row["other_transcript_badges"][0]["label"]
+            if row["other_transcript_badges"]
+            else ""
         )
         row["subfamily_age_badges"] = (
             _badge(age_info(r["subfamily_age"])) if r.get("subfamily_age") else []
