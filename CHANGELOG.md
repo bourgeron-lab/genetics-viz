@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-13
+
 ### Added
 - **A worse consequence on another transcript, in the MEI views** (ghfc-ngs#139). The step now reports the consequence on the gene's MANE Select transcript, so an insertion in a minor transcript's exon but in the MANE transcript's intron reads as intronic.
   - **New column "Other transcript"** (shown): a badge of the step's `worst_consequence` when another transcript has a more severe consequence than the one reported; empty otherwise, and for tables written before the column.
