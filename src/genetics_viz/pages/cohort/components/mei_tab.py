@@ -176,7 +176,7 @@ def _load(
     members = cohort.get_family_members(family_id)
     member_ids = [m["Sample ID"] for m in members if m.get("Sample ID")]
     relation_of = relations(members)
-    raw = [r for r in mei.read_candidates(path) if r["sample"] in set(member_ids)]
+    raw = mei.sample_rows(path, member_ids)
     rows = mei.table_rows(raw, {m: family_id for m in member_ids}, relation_of)
     mei.add_gene_badges(rows, scorer)
     add_curation(rows, store.data_dir, family_id)

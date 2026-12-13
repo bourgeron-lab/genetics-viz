@@ -384,3 +384,85 @@ def test_suggested_inheritance_and_names():
     assert mc.describe({"Variant": "chr1:10:INS:SVA", "Gene": "SHANK3"}) == (
         "SVA insertion at chr1:10 · SHANK3"
     )
+
+
+def _variants(raw):
+    """Each row once: the synthetic rows vary every field the filters read."""
+    out = []
+    for r in raw:
+        out.append(r)
+        out.append({**r, "consequence": "intron", "splice_distance": 40})
+        out.append({**r, "consequence": "intron", "splice_distance": None})
+        out.append({**r, "gnomad_af": None, "longread_af": 0.5, "masked": None})
+        out.append({**r, "mei_class": "LINE1", "full_length": "no"})
+        out.append({**r, "consequence": None, "gene": None, "sample_flag": "x"})
+    return out
+
+
+def _frame(rows):
+    import polars as pl
+
+    return pl.DataFrame(rows, schema=mei._SCHEMA)
+
+
+def _same_rows(a, b):
+    key = sorted(map(repr, a))
+    assert key == sorted(map(repr, b))
+
+
+def test_the_frame_filters_keep_what_the_row_filters_keep(cohort):
+    raw = _variants(mei.read_candidates(mei.candidates_path(cohort, datagen.MEI_LABEL)))
+    df = _frame(raw)
+    scorer = Scorer()
+    loeuf = {datagen.SHANK3_ENSG: 0.3}.get
+    cases = [mei.MeiFilters.preset(name) for name in mei.preset_names()]
+    cases += [
+        mei.MeiFilters(max_splice_distance=100),
+        mei.MeiFilters(max_internal_af=0.1, hide_noisy=True),
+        mei.MeiFilters(max_loeuf=0.4),
+        mei.MeiFilters(hide_truncated_l1=True, known_only=True),
+    ]
+    for f in cases:
+        for samples in (None, {"S1", "S3"}):
+            for symbols in (None, {"SHANK3"}):
+                kw = dict(
+                    samples=samples,
+                    gene_symbols=symbols,
+                    resolve=scorer.resolve,
+                    loeuf_of=loeuf,
+                )
+                _same_rows(
+                    mei.filter_frame(df, f, **kw).to_dicts(),
+                    mei.apply_filters(raw, f, **kw),
+                )
+
+
+def test_the_frame_order_and_genes_match_the_rows(cohort):
+    raw = _variants(mei.read_candidates(mei.candidates_path(cohort, datagen.MEI_LABEL)))
+    df = _frame(raw)
+    scorer = Scorer()
+    for limit in (3, 10, len(raw)):
+        want = mei.top_rows(raw, limit, scorer.rank, scorer.resolve)
+        got = mei.top_frame(df, limit, scorer.rank, scorer.resolve)
+        if limit < len(raw):
+            assert got == want
+        else:
+            _same_rows(got, want)
+    family_of = {"S1": "1001", "S3": "1001", "S4": "1002", "S5": "AU-X-1"}
+    assert mei.recurrent_genes_frame(df, family_of) == mei.recurrent_genes(
+        raw, family_of
+    )
+
+
+def test_the_frame_is_cached_and_kept_for_a_few_cohorts(cohort, tmp_path):
+    path = mei.candidates_path(cohort, datagen.MEI_LABEL)
+    assert mei.read_frame(path) is mei.read_frame(path)
+    assert mei.sample_rows(path, ["S1"]) == [
+        r for r in mei.read_candidates(path) if r["sample"] == "S1"
+    ]
+    for i in range(mei.CACHE_SIZE + 1):
+        copy = tmp_path / f"c{i}.tsv.gz"
+        copy.write_bytes(path.read_bytes())
+        mei.read_frame(copy)
+    assert len(mei._cache) == mei.CACHE_SIZE
+    assert str(path) not in mei._cache

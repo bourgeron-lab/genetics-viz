@@ -234,7 +234,11 @@ def probe_family_mei(store: Any, family_id: str, cohort_name: str = "") -> bool:
 # Reading
 # ---------------------------------------------------------------------------
 
-_cache: Dict[Tuple[str, float, int], List[Dict[str, Any]]] = {}
+#: Frames by path, the newest read last. A cohort of 729 genomes holds 1.1
+#: million insertions, about 200 MB as a frame (1.9 GB as Python dicts).
+_cache: Dict[str, Tuple[Tuple[str, float, int], pl.DataFrame]] = {}
+#: Frames kept at most: one per cohort recently opened.
+CACHE_SIZE = 3
 
 
 def clear_mei_cache() -> None:
@@ -249,50 +253,66 @@ def _stat_key(path: Path) -> Optional[Tuple[str, float, int]]:
     return (str(path), st.st_mtime, st.st_size)
 
 
-def _value(column: str, raw: Optional[str]) -> Any:
-    if raw is None or raw in (".", ""):
-        return None
-    if column in INT_COLUMNS:
-        try:
-            return int(raw)
-        except ValueError:
-            return None
-    if column in FLOAT_COLUMNS:
-        try:
-            return float(raw)
-        except ValueError:
-            return None
-    return raw
+def _empty_frame() -> pl.DataFrame:
+    return pl.DataFrame(schema=_SCHEMA)
 
 
-def read_candidates(path: Path) -> List[Dict[str, Any]]:
-    """The table's rows, typed, ``None`` for ``.``. Cached on the file's stat.
+_SCHEMA: Dict[str, Any] = {
+    c: pl.Int64 if c in INT_COLUMNS else pl.Float64 if c in FLOAT_COLUMNS else pl.String
+    for c in COLUMNS
+}
+
+
+def read_frame(path: Path) -> pl.DataFrame:
+    """The table as a typed frame: every column of :data:`COLUMNS` in order
+    (missing ones null), integers and floats typed, ``.`` and empty cells null.
+    Cached on the file's stat; blocking.
 
     Raises ``ValueError`` when a required column is missing.
     """
     key = _stat_key(path)
     if key is None:
-        return []
-    if key in _cache:
-        return _cache[key]
+        return _empty_frame()
+    cached = _cache.get(key[0])
+    if cached is not None and cached[0] == key:
+        _cache[key[0]] = _cache.pop(key[0])  # the newest read last
+        return cached[1]
     df = pl.read_csv(
         path,
         separator="\t",
         infer_schema=False,
         quote_char=None,
-        null_values=None,
+        null_values=[".", ""],
     )
     missing = [c for c in REQUIRED if c not in df.columns]
     if missing:
         raise ValueError(f"{path.name} lacks {', '.join(missing)}")
-    names = [c for c in COLUMNS if c in df.columns]
-    rows = []
-    for raw in df.select(names).iter_rows(named=True):
-        rows.append({c: _value(c, raw.get(c)) for c in COLUMNS})
-    for old in [k for k in _cache if k[0] == key[0]]:
-        del _cache[old]
-    _cache[key] = rows
-    return rows
+    df = df.select(
+        [
+            pl.col(c).cast(_SCHEMA[c], strict=False)
+            if c in df.columns
+            else pl.lit(None, dtype=_SCHEMA[c]).alias(c)
+            for c in COLUMNS
+        ]
+    )
+    _cache.pop(key[0], None)
+    _cache[key[0]] = (key, df)
+    while len(_cache) > CACHE_SIZE:
+        del _cache[next(iter(_cache))]
+    return df
+
+
+def read_candidates(path: Path) -> List[Dict[str, Any]]:
+    """The table's rows as dicts, ``None`` for ``.``. For small tables and
+    tests: a cohort's table goes through :func:`read_frame` and
+    :func:`filter_frame`, and only the rows shown become dicts."""
+    return read_frame(path).to_dicts()
+
+
+def sample_rows(path: Path, samples: Iterable[str]) -> List[Dict[str, Any]]:
+    """The rows of ``samples`` (a family's members), as dicts."""
+    wanted = list(set(samples))
+    return read_frame(path).filter(pl.col("sample").is_in(wanted)).to_dicts()
 
 
 # ---------------------------------------------------------------------------
@@ -772,6 +792,161 @@ def recurrent_genes(
                 "gene": gene,
                 "n_families": len(g["families"]),
                 "n_samples": len(g["samples"]),
+                "n_insertions": g["n"],
+                "families": ", ".join(sorted(g["families"])),
+                "consequences": ", ".join(consequence_info(c)["label"] for c in cons),
+            }
+        )
+    out.sort(key=lambda g: (-g["n_families"], -g["n_samples"], g["gene"]))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# A cohort's table: the same filters, order and genes on the frame
+# ---------------------------------------------------------------------------
+
+_MAX_AF = pl.max_horizontal(
+    pl.col("gnomad_af").fill_null(0.0), pl.col("longread_af").fill_null(0.0)
+)
+
+
+def _row_filters(f: MeiFilters, samples: Optional[Set[str]]) -> List[pl.Expr]:
+    """:func:`apply_filters`' tests that need no gene lookup, as expressions.
+    A null fails an ``is_in`` or a comparison, as ``None`` does there."""
+    exprs: List[pl.Expr] = []
+    if samples is not None:
+        exprs.append(pl.col("sample").is_in(list(samples)))
+    for attr, column in (
+        ("classes", "mei_class"),
+        ("consequences", "consequence"),
+        ("ages", "subfamily_age"),
+        ("transmissions", "transmission"),
+    ):
+        values = getattr(f, attr)
+        if values:
+            exprs.append(pl.col(column).is_in(list(values)))
+    if f.max_af is not None:
+        exprs.append(_MAX_AF < f.max_af)
+    if f.max_internal_af is not None:
+        exprs.append(pl.col("internal_af").fill_null(0.0) <= f.max_internal_af)
+    if f.max_splice_distance is not None:
+        exprs.append(
+            (pl.col("consequence").fill_null("") != "intron")
+            | (pl.col("splice_distance") <= f.max_splice_distance).fill_null(False)
+        )
+    if f.hide_masked:
+        exprs.append(pl.col("masked").fill_null(0) != 1)
+    if f.hide_noisy:
+        exprs.append(pl.col("sample_flag").is_null())
+    if f.hide_truncated_l1:
+        exprs.append(
+            ~(
+                (pl.col("mei_class").fill_null("") == "LINE1")
+                & (pl.col("full_length").fill_null("") == "no")
+            )
+        )
+    if f.known_only:
+        exprs.append(pl.col("known_pathogenic").is_not_null())
+    return exprs
+
+
+def filter_frame(
+    df: pl.DataFrame,
+    f: MeiFilters,
+    samples: Optional[Set[str]] = None,
+    gene_symbols: Optional[Set[str]] = None,
+    resolve: Optional[Callable[[str], Optional[str]]] = None,
+    loeuf_of: Optional[Callable[[str], Optional[float]]] = None,
+) -> pl.DataFrame:
+    """:func:`apply_filters` on a frame (:func:`read_frame`), same rules.
+
+    The gene tests (``max_loeuf``, ``gene_symbols``) look each distinct gene
+    up once, after the other filters, instead of once per row."""
+    exprs = _row_filters(f, samples)
+    if exprs:
+        df = df.filter(pl.all_horizontal(exprs))
+    if f.max_loeuf is not None or gene_symbols is not None:
+        genes = [g for g in df.get_column("gene").unique().to_list() if g]
+        if f.max_loeuf is not None:
+            values = {g: loeuf_of(g) if loeuf_of else None for g in genes}
+            genes = [
+                g for g in genes if values[g] is not None and values[g] <= f.max_loeuf
+            ]
+        if gene_symbols is not None:
+            genes = [
+                g
+                for g in genes
+                if ((resolve(g) if resolve else None) or g) in gene_symbols
+            ]
+        df = df.filter(pl.col("gene").is_in(genes))
+    return df
+
+
+def top_frame(
+    df: pl.DataFrame,
+    limit: int,
+    gene_rank: Callable[[str], int],
+    resolve: Optional[Callable[[str], Optional[str]]] = None,
+) -> List[Dict[str, Any]]:
+    """:func:`top_rows` on a frame: the first ``limit`` rows in the table's
+    order, as dicts. Each gene is ranked once."""
+    if df.height <= limit:
+        return df.to_dicts()
+    genes = [g for g in df.get_column("gene").unique().to_list() if g]
+    ranks = {}
+    for g in genes:
+        symbol = (resolve(g) if resolve else None) or g
+        ranks[g] = gene_rank(symbol) if symbol else 0
+    order = {c: i for i, c in enumerate(CONSEQUENCES)}
+    keyed = df.with_columns(
+        pl.col("known_pathogenic").is_null().cast(pl.Int8).alias("_known"),
+        (-pl.col("gene").replace_strict(ranks, default=0, return_dtype=pl.Int64)).alias(
+            "_rank"
+        ),
+        pl.col("consequence")
+        .replace_strict(order, default=len(CONSEQUENCES), return_dtype=pl.Int64)
+        .alias("_cons"),
+        _MAX_AF.alias("_af"),
+        (-pl.col("composite_score").fill_null(0.0)).alias("_score"),
+    )
+    keys = ["_known", "_rank", "_cons", "_af", "_score"]
+    return keyed.sort(keys, maintain_order=True).head(limit).drop(keys).to_dicts()
+
+
+def recurrent_genes_frame(
+    df: pl.DataFrame, family_of: Dict[str, str]
+) -> List[Dict[str, Any]]:
+    """:func:`recurrent_genes` on a frame."""
+    if df.height == 0:
+        return []
+    grouped = (
+        df.filter(pl.col("gene").is_not_null())
+        .with_columns(
+            pl.col("sample")
+            .replace_strict(family_of, default=None, return_dtype=pl.String)
+            .alias("_fid")
+        )
+        .filter(pl.col("_fid").is_not_null() & (pl.col("_fid") != ""))
+        .group_by("gene")
+        .agg(
+            pl.col("_fid").unique().alias("families"),
+            pl.col("sample").n_unique().alias("n_samples"),
+            pl.col("consequence").drop_nulls().unique().alias("consequences"),
+            pl.len().alias("n"),
+        )
+        .filter(pl.col("families").list.len() >= 2)
+    )
+    out = []
+    for g in grouped.to_dicts():
+        cons = sorted(
+            g["consequences"],
+            key=lambda c: CONSEQUENCES.index(c) if c in CONSEQUENCES else 99,
+        )
+        out.append(
+            {
+                "gene": g["gene"],
+                "n_families": len(g["families"]),
+                "n_samples": g["n_samples"],
                 "n_insertions": g["n"],
                 "families": ", ".join(sorted(g["families"])),
                 "consequences": ", ".join(consequence_info(c)["label"] for c in cons),

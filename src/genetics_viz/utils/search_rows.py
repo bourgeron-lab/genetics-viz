@@ -41,6 +41,7 @@ from genetics_viz.utils.sample_counts import (
     family_header_sources,
     read_cohort_wombat,
 )
+from genetics_viz.utils.tsv import parquet_copy
 from genetics_viz.utils.validation_status import FILTER_STATUSES, status_selected
 from genetics_viz.utils.variant_rows import (
     add_score_badges,
@@ -204,14 +205,54 @@ def missing_query(components: List[Dict[str, Any]]) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
+#: Cohort Wombat frames by path, the newest read last: every search read its
+#: sources again, 12.7 s for dataset_paper's 144 MB de novo table over SMB.
+_source_cache: Dict[str, Tuple[Tuple[Any, ...], Optional[pl.DataFrame]]] = {}
+#: Frames kept at most (dataset_paper's de novo table is ~200 MB).
+SOURCE_CACHE_SIZE = 4
+
+
+def clear_source_cache() -> None:
+    _source_cache.clear()
+
+
+def _source_key(path: Path) -> Optional[Tuple[Any, ...]]:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    copy = parquet_copy(path)
+    copy_mtime = copy.stat().st_mtime if copy is not None else None
+    return (st.st_mtime, st.st_size, copy_mtime)
+
+
 def load_wombat_source(
     data_dir: Path, cohort: Any, sf: Dict[str, Any]
 ) -> Optional[pl.DataFrame]:
-    """Read a cohort Wombat table (blocking; run it off-thread).
+    """Read a cohort Wombat table (blocking; run it off-thread), cached on the
+    stat of the table and of its Parquet copy.
 
     A headerless cohort table borrows a family's header; with none to borrow
     this raises ``MissingHeaderError``.
     """
+    path = Path(sf["file_path"])
+    key = _source_key(path)
+    cached = _source_cache.get(str(path))
+    if key is not None and cached is not None and cached[0] == key:
+        _source_cache[str(path)] = _source_cache.pop(str(path))
+        return cached[1]
+    df = _read_wombat_source(data_dir, cohort, sf)
+    if key is not None:
+        _source_cache.pop(str(path), None)
+        _source_cache[str(path)] = (key, df)
+        while len(_source_cache) > SOURCE_CACHE_SIZE:
+            del _source_cache[next(iter(_source_cache))]
+    return df
+
+
+def _read_wombat_source(
+    data_dir: Path, cohort: Any, sf: Dict[str, Any]
+) -> Optional[pl.DataFrame]:
     df = read_cohort_wombat(
         sf["file_path"],
         family_header_sources(data_dir, cohort, sf["vep_config"], sf["wombat_config"])

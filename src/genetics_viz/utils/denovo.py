@@ -260,6 +260,7 @@ def read_denovo_table(path: Optional[Path]) -> Optional[pl.DataFrame]:
         infer_schema_length=10000,
         string_columns=_STRING_COLUMNS,
         quote_char=None,
+        parquet=True,
     )
 
 

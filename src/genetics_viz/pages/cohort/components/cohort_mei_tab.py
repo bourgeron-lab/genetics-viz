@@ -1,22 +1,25 @@
 """Cohort-wide MEI tab: the ``mei`` step's insertions across the families.
 
-The cohort's candidates table is read off-thread (cached on the file's stat),
-then filtered on the raw rows for the individuals the cohort filters leave
-and the presets and Filters card the family sub-tab has. Display rows (gene
-badges, curation) are built only for what is shown, at most
-:data:`MAX_ROWS`, the first in the table's own order (gene tier before the
-pipeline's score): a cohort of a thousand genomes holds over a million
-insertions. Genes hit in two or more families come first. A row opens the
-same review as on the family page.
+The cohort's candidates table is read off-thread into a typed Polars frame
+(cached on the file's stat): a cohort of a thousand genomes holds over a
+million insertions, 1.9 GB as Python dicts and 4 s to build them on EAGER.
+Every filter change runs off-thread too, the latest one winning: the frame is
+filtered for the individuals the cohort filters leave and the presets and
+Filters card the family sub-tab has, and only the rows shown become dicts, at
+most :data:`MAX_ROWS`, the first in the table's own order (gene tier before
+the pipeline's score). Genes hit in two or more families come first. A row
+opens the same review as on the family page.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
-from typing import Any, Callable, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from nicegui import ui
+import polars as pl
+from nicegui import background_tasks, ui
 
 from genetics_viz.components.download_button import Download, download_button
 from genetics_viz.components.mei_dialog import show_mei_dialog
@@ -74,13 +77,14 @@ def _load(cohort: Any) -> Dict[str, Any]:
         for sid in ids:
             family_of[sid] = fid
         relation_of.update(relations(members))
-    raw = mei.read_candidates(path)
+    frame = mei.read_frame(path)
     noisy = mei.read_noisy(mei.samples_path(cohort, label))
-    flagged = sorted({r["sample"] for r in raw if r.get("sample_flag")} | set(noisy))
+    own = frame.filter(pl.col("sample_flag").is_not_null()).get_column("sample")
+    flagged = sorted(set(own.unique().to_list()) | set(noisy))
     return {
         "label": label,
         "path": path,
-        "raw": raw,
+        "frame": frame,
         "noisy": [(s, noisy.get(s)) for s in flagged],
         "family_of": family_of,
         "relation_of": relation_of,
@@ -119,45 +123,67 @@ def render_cohort_mei_tab(
         return
     scorer = get_gene_scorer()  # reads the user's storage: on the event loop
     data_dir = store.data_dir
-    state: Dict[str, Any] = {"loaded": None, "shown": ([], [], 0)}
+    state: Dict[str, Any] = {"loaded": None, "shown": ([], [], 0), "run": 0}
     filters = mei.MeiFilters.preset(mei.default_preset())
     shown_cols = {"value": [c for c, _, on in COLUMNS if on]}
     anchor = ui.element("div")  # the review dialog, outside the refreshable
 
-    def compute() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]:
-        """The rows shown, the recurrent genes and how many rows matched."""
-        loaded = state["loaded"]
-        if not loaded:
-            return [], [], 0
+    def compute(
+        loaded: Dict[str, Any],
+        samples: Set[str],
+        gene_symbols: Optional[Set[str]],
+        f: mei.MeiFilters,
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]:
+        """Blocking: the rows shown, the recurrent genes and how many rows
+        matched. Takes copies of the filters, so a change meanwhile waits for
+        its own run."""
         family_of = loaded["family_of"]
-        keys = _keys(filtered_state)
-        samples = {s for fid, s in keys if family_of.get(s) == fid}
-        kept = mei.apply_filters(
-            loaded["raw"],
-            filters,
+        kept = mei.filter_frame(
+            loaded["frame"],
+            f,
             samples=samples,
-            gene_symbols=panel.gene_symbols(),
+            gene_symbols=gene_symbols,
             resolve=scorer.resolve,
             loeuf_of=scorer.loeuf,
         )
-        genes = mei.recurrent_genes(kept, family_of)
+        genes = mei.recurrent_genes_frame(kept, family_of)
         for g in genes:
             g["gene_badges"] = build_gene_badges([g["gene"]], scorer)
             symbol = scorer.resolve(g["gene"])
             if symbol:
                 g["gene_badges"][0]["label"] = symbol
-        n_matched = len(kept)
-        kept = mei.top_rows(kept, MAX_ROWS, scorer.rank, scorer.resolve)
-        rows = mei.table_rows(kept, family_of, loaded["relation_of"])
+        n_matched = kept.height
+        top = mei.top_frame(kept, MAX_ROWS, scorer.rank, scorer.resolve)
+        rows = mei.table_rows(top, family_of, loaded["relation_of"])
         mei.add_gene_badges(rows, scorer)
         add_curation(rows, data_dir, None)
-        rows = filter_by_status(rows, filters.validations)
+        rows = filter_by_status(rows, f.validations)
         rows.sort(key=mei.sort_key)
         return rows, genes, n_matched
 
-    def refresh() -> None:
-        state["shown"] = compute()
+    async def recompute() -> None:
+        loaded = state["loaded"]
+        if not loaded or "error" in loaded:
+            return
+        state["run"] += 1
+        run = state["run"]
+        family_of = loaded["family_of"]
+        samples = {s for fid, s in _keys(filtered_state) if family_of.get(s) == fid}
+        args = (loaded, samples, panel.gene_symbols(), copy.deepcopy(filters))
+        try:
+            shown = await asyncio.to_thread(compute, *args)
+        except Exception:
+            logger.warning(
+                "Cannot filter the MEI table of %s", cohort.name, exc_info=True
+            )
+            return
+        if run != state["run"]:
+            return  # a newer change is on its way
+        state["shown"] = shown
         render_body.refresh()
+
+    def refresh() -> None:
+        background_tasks.create(recompute(), name="cohort-mei")
 
     panel = FilterPanel(filters, data_dir, scorer, refresh, mark="cohort-mei")
 
@@ -171,7 +197,7 @@ def render_cohort_mei_tab(
             state["loaded"] = {"error": str(e)}
             render_body.refresh()
             return
-        refresh()
+        await recompute()
 
     def open_review(row: Dict[str, Any]) -> None:
         loaded = state["loaded"]
@@ -181,7 +207,7 @@ def render_cohort_mei_tab(
             return
         members = loaded["members_of"].get(fid, [])
         family_rows = mei.table_rows(
-            [r for r in loaded["raw"] if r["sample"] in set(members)],
+            loaded["frame"].filter(pl.col("sample").is_in(members)).to_dicts(),
             loaded["family_of"],
             loaded["relation_of"],
         )

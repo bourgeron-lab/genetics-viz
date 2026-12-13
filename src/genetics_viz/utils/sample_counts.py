@@ -28,7 +28,7 @@ import polars as pl
 
 from genetics_viz.models import Cohort
 from genetics_viz.utils.sharding import get_family_path
-from genetics_viz.utils.tsv import read_tsv_or_none
+from genetics_viz.utils.tsv import parquet_copy, read_parquet_copy, read_tsv_or_none
 
 #: Tukey's fence: a count beyond Q3 + k·IQR (or below Q1 - k·IQR) is flagged.
 OUTLIER_IQR_FACTOR = 1.5
@@ -170,14 +170,16 @@ def _wombat_read_kwargs(
     if first is None:
         return None
     read_kwargs: Dict[str, Any] = {}
-    if first.startswith("#CHROM"):
+    # A header names #CHROM, first or not: pywombat's acmg_* columns come
+    # before it in tables written since its ACMG release
+    if "#CHROM" in first.split("\t"):
         return blanks, read_kwargs
     width = len(first.split("\t"))
     tried: List[Tuple[Path, int]] = []
     for source in header_sources:
         with open(source, "r") as f:
             borrowed = f.readline().rstrip("\n").split("\t")
-        if len(borrowed) == width and borrowed[0] == "#CHROM":
+        if len(borrowed) == width and "#CHROM" in borrowed:
             read_kwargs.update(has_header=False, new_columns=borrowed)
             return blanks, read_kwargs
         # A zero-byte family file (nothing to report) reads as one column
@@ -190,6 +192,11 @@ def _wombat_read_kwargs(
         if others:
             detail += f"; {others} other family file{'s' * (others > 1)} did not fit"
     raise MissingHeaderError(f"{tsv_path.name} has no header line{detail}")
+
+
+#: The Wombat copy's column the TSV has not: each row's family, added by the
+#: cohort merge to sort and filter the copy by family (ghfc-ngs#140).
+_WOMBAT_EXTRA = ("family_id",)
 
 
 def read_cohort_wombat(
@@ -209,6 +216,9 @@ def read_cohort_wombat(
     ``columns`` reads only those of the named columns the table has, borrowed
     header or not; the rest are never parsed.
     """
+    copy = parquet_copy(tsv_path)
+    if copy is not None:
+        return read_parquet_copy(copy, columns=columns, drop=_WOMBAT_EXTRA, **kwargs)
     sniffed = _wombat_read_kwargs(tsv_path, header_sources)
     if sniffed is None:
         return None
@@ -253,7 +263,21 @@ def scan_cohort_wombat(
     the whole file: SPARK iWES-v3's 2 GB table took 14.7 GB read eagerly. A
     headerless one (the small de novo tables) is read through
     :func:`read_cohort_wombat`. None for a blank file.
+
+    A current Parquet copy is scanned instead: always with its header, and
+    only the column chunks wanted are read.
     """
+    copy = parquet_copy(tsv_path)
+    if copy is not None:
+        names = [c for c in pl.read_parquet_schema(copy) if c not in _WOMBAT_EXTRA]
+        if not names:
+            return None
+        wanted_names = set(columns)
+        return (
+            pl.scan_parquet(copy)
+            .select([c for c in names if c in wanted_names])
+            .with_columns(pl.all().cast(pl.String))
+        )
     sniffed = _wombat_read_kwargs(tsv_path, header_sources)
     if sniffed is None:
         return None
@@ -350,8 +374,18 @@ def count_aberrations_per_sample(bed_path: Path) -> Dict[str, int]:
     """Count WisecondorX aberrations per sample (the ``barcode`` column).
 
     Only the one column is needed, so the file is split by hand rather than
-    through ``parse_wisecondorx_bed``, which classifies every call row by row.
+    through ``parse_wisecondorx_bed``, which classifies every call row by row;
+    a current Parquet copy is read for that column alone.
     """
+    copy = parquet_copy(bed_path)
+    if copy is not None:
+        names = list(pl.read_parquet_schema(copy))
+        column = next((c for c in ("barcode", "sample") if c in names), None)
+        if column is None:
+            return {}
+        values = pl.read_parquet(copy, columns=[column]).get_column(column)
+        counts_frame = values.drop_nulls().cast(pl.String).value_counts()
+        return {r[column]: r["count"] for r in counts_frame.to_dicts() if r[column]}
     counts: Dict[str, int] = {}
     with open(bed_path, "r") as f:
         header = f.readline().rstrip("\n").split("\t")

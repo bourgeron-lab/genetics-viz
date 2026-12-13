@@ -270,6 +270,7 @@ def read_eh_table(path: Optional[Path]) -> Optional[pl.DataFrame]:
         null_values=["."],
         infer_schema_length=10000,
         string_columns=_STRING_COLUMNS,
+        parquet=True,
     )
 
 

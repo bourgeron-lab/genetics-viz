@@ -39,6 +39,7 @@ from genetics_viz.utils import (
     sample_counts,
     sample_qc,
     sample_qc_acks,
+    search_rows,
     user_preferences,
     str_eh,
     sharding,
@@ -86,6 +87,7 @@ def _reset_globals() -> None:
     freq.clear_freq_cache()
     mito.clear_mito_cache()
     mei.clear_mei_cache()
+    search_rows.clear_source_cache()
     change_monitor._change_callbacks.clear()
 
 
