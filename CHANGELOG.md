@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-13
+
 ### Changed
 - **The cohort MEI tab loads in a fraction of a second, and uses a tenth of the memory.** The cohort's insertions table is kept as a Polars frame instead of a million Python dicts: on EAGER (1.1 million insertions, 729 genomes) the load went from 4.1 s to 0.08 s and from 1.9 GB to 184 MB. Filtering, ordering and the recurrent genes run on the frame, off the event loop, and only the rows shown become table rows. The family MEI sub-tab no longer builds the whole cohort's rows to keep its own. At most three cohorts' tables are kept in memory.
 - **Search reads each cohort Wombat table once.** A table is kept until it or its Parquet copy changes (four at most): the next search over dataset_paper's 144 MB de novo table takes no time instead of 8.6 s. The rows, their badges and the curation are now built off the event loop, so a large search no longer freezes the app for other users.
