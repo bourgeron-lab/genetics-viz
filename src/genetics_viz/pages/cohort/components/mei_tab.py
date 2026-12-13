@@ -60,6 +60,7 @@ COLUMNS: List[Tuple[str, str, bool]] = [
     ("transmission", "Transmission", True),
     ("gene", "Gene", True),
     ("consequence", "Consequence", True),
+    ("other_transcript", "Other transcript", True),
     ("location", "Location", True),
     ("splice_distance", "Splice distance", False),
     ("orientation", "Orientation", True),
@@ -91,6 +92,7 @@ BADGE_LIST_COLUMNS = {
     "subfamily_age",
     "transmission",
     "consequence",
+    "other_transcript",
     "known_pathogenic",
 }
 

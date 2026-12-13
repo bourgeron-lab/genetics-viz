@@ -99,6 +99,7 @@ def facts(row: Dict[str, Any]) -> List[tuple]:
 
     age = row.get("subfamily_age")
     cons = row.get("consequence")
+    worst = row.get("worst_consequence")
     pairs = [
         (
             "Element",
@@ -122,6 +123,9 @@ def facts(row: Dict[str, Any]) -> List[tuple]:
                 row.get("location"),
                 f"{row['splice_distance']} bp from the exon"
                 if row.get("splice_distance") is not None
+                else "",
+                f"{mei.consequence_info(worst)['label']} on another transcript"
+                if worst and worst != cons
                 else "",
             ),
         ),
