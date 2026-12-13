@@ -253,6 +253,11 @@ async def test_family_arrows_follow_the_families_tab(user, monkeypatch):
             SimpleNamespace(args={"sorting": [{"id": "FID", "desc": True}]})
         )
     await wait_for(lambda: [r["FID"] for r in table.rows] == ["AU-X-1", "1001"])
+    # The page's off-thread loads (family facts, badges) save the order again
+    # when they land: let them land here, not after the bare page below forgot
+    # it (a slow CI runner read "2 of 2" there).
+    await wait_for(lambda: all(r.get("Ancestry") for r in table.rows))
+    await wait_for(lambda: pill_texts(user, "workflow-tab-pills") == [""])
 
     await user.open("/cohort/DEMO/family/1001")
     await user.should_see("Family: 1001", retries=10)

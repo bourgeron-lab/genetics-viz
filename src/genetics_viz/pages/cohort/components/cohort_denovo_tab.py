@@ -13,7 +13,12 @@ the filters leave, and every count, chart and table is theirs. From top:
 4. the flags: how many candidates each marks, and what curators said of them;
 5. curated de novo calls the strict set loses, or the candidates lack.
 
-The cohort tables and the curation files are read off-thread.
+The cohort tables and the curation files are read off-thread, and the
+per-child rows and the candidates as dicts are built then, once: on
+dataset_paper (665 children, 125,000 candidates) building them again took
+0.8 s of every filter change, on the event loop. What a filter change
+recomputes (the children and candidates shown, the summary, the flags and
+the curation check) runs off-thread too, the latest change winning.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ import asyncio
 import logging
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from nicegui import ui
+from nicegui import background_tasks, ui
 
 from genetics_viz.components.download_button import Download, download_button
 from genetics_viz.components.tanstack_table import DataTable
@@ -75,7 +80,54 @@ def _load(cohort: Any, data_dir: Any, label: Optional[str]) -> Dict[str, Any]:
         {str(f) for f in data.dnm["family_id"].to_list()} if len(data.dnm) else set()
     )
     curation = denovo.load_curation(data_dir, families)
-    return {"data": data, "curation": curation, "families": families}
+    rows = data.rows()
+    return {
+        "data": data,
+        "curation": curation,
+        "families": families,
+        "children": denovo.child_rows(data),
+        "rows": rows,
+        "row_keys": [(str(r.get("family_id")), str(r.get("child"))) for r in rows],
+    }
+
+
+def _view(
+    loaded: Dict[str, Any], keys: Set[Tuple[str, str]], show_curation: bool
+) -> Dict[str, Any]:
+    """Blocking: what the tab shows for the children in ``keys``."""
+    children = [c for c in loaded["children"] if (c["FID"], c["child"]) in keys]
+    wanted = {(c["FID"], c["child"]) for c in children}
+    candidates = [r for r, k in zip(loaded["rows"], loaded["row_keys"]) if k in wanted]
+    # Cell lines' strict candidates are mostly somatic: they stay in the
+    # charts and the table, not in the comparison with the literature (the
+    # pipeline leaves them out of its reference too).
+    germline = [c for c in children if not c["cell_line"]]
+    curation = loaded.get("curation") if show_curation else None
+    view: Dict[str, Any] = {
+        "children": children,
+        "candidates": candidates,
+        "cell_lines": [c for c in children if c["cell_line"]],
+        "summary": denovo.cohort_summary(germline),
+        "flags": denovo.flag_summary(candidates, curation),
+        "curation": None,
+    }
+    if curation is not None:
+        view["curation"] = _curation_view(candidates, curation, loaded["families"])
+    return view
+
+
+def _curation_view(
+    candidates: List[Dict[str, Any]], curation: denovo.Curation, families: Set[str]
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """The curation issues of the shown children, and strict vs curation."""
+    shown_families = {str(r.get("family_id")) for r in candidates}
+    shown_keys = {(str(r.get("family_id")), str(r.get("child"))) for r in candidates}
+    issues = [
+        r
+        for r in denovo.curation_check(candidates, curation, families & shown_families)
+        if (r["FID"], r["sample"]) in shown_keys or r["problem"] == "missing"
+    ]
+    return issues, denovo.strict_vs_curation(candidates, curation)
 
 
 def render_cohort_denovo_tab(
@@ -93,7 +145,13 @@ def render_cohort_denovo_tab(
         )
         return
     show_curation = can_write()
-    state: Dict[str, Any] = {"label": labels[0], "loaded": None, "loading": True}
+    state: Dict[str, Any] = {
+        "label": labels[0],
+        "loaded": None,
+        "loading": True,
+        "view": None,
+        "run": 0,
+    }
 
     async def load() -> None:
         state["loading"] = True
@@ -107,21 +165,35 @@ def render_cohort_denovo_tab(
             loaded = {"data": None}
         if label != state["label"]:
             return
-        state.update(loaded=loaded, loading=False)
+        state.update(loaded=loaded)
+        await recompute()
+
+    async def recompute() -> None:
+        """The view of the children the filters leave, off the event loop."""
+        loaded = state["loaded"]
+        if loaded is None:
+            return  # still reading: the load recomputes when done
+        state["run"] += 1
+        run = state["run"]
+        view = None
+        if loaded and loaded.get("data") is not None and loaded["data"].qc is not None:
+            try:
+                view = await asyncio.to_thread(
+                    _view, loaded, _keys(filtered_state), show_curation
+                )
+            except Exception:
+                logger.warning(
+                    "Cannot summarise the denovo tables of %s",
+                    cohort.name,
+                    exc_info=True,
+                )
+        if run != state["run"]:
+            return  # a newer change is on its way
+        state.update(view=view, loading=False)
         render_body.refresh()
 
-    def shown() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-        """The shown children's QC rows and candidates."""
-        data = state["loaded"]["data"]
-        keys = _keys(filtered_state)
-        children = denovo.child_rows(data, keys)
-        wanted = {(c["FID"], c["child"]) for c in children}
-        candidates = [
-            r
-            for r in data.rows()
-            if (str(r.get("family_id")), str(r.get("child"))) in wanted
-        ]
-        return children, candidates
+    def refresh() -> None:
+        background_tasks.create(recompute(), name="cohort-denovo")
 
     with ui.card().classes("w-full min-w-0"):
         with ui.row().classes("items-center gap-2 w-full"):
@@ -132,9 +204,9 @@ def render_cohort_denovo_tab(
             ui.space()
 
             def export_children() -> str:
-                if not state["loaded"] or state["loaded"]["data"] is None:
+                if not state["view"]:
                     return ""
-                return rows_to_tsv(shown()[0], _CHILD_EXPORT)
+                return rows_to_tsv(state["view"]["children"], _CHILD_EXPORT)
 
             download_button(
                 [
@@ -153,7 +225,7 @@ def render_cohort_denovo_tab(
         if len(labels) > 1:
 
             def on_label(e: Any) -> None:
-                state.update(label=e.value, loaded=None, loading=True)
+                state.update(label=e.value, loaded=None, loading=True, view=None)
                 render_body.refresh()
                 ui.timer(0.05, load, once=True)
 
@@ -172,23 +244,19 @@ def render_cohort_denovo_tab(
                 return
             loaded = state["loaded"] or {}
             data = loaded.get("data")
-            if data is None or data.qc is None:
+            view = state["view"]
+            if data is None or data.qc is None or view is None:
                 ui.label(
                     f"No cohort de novo tables for label {state['label']}"
                 ).classes("text-gray-500 italic")
                 return
-            children, candidates = shown()
+            children, candidates = view["children"], view["candidates"]
             if not children:
                 ui.label(
                     "No child with de novo results among the individuals shown"
                 ).classes("text-gray-500 italic")
                 return
-            # Cell lines' strict candidates are mostly somatic: they stay in
-            # the charts and the table, not in the comparison with the
-            # literature (the pipeline leaves them out of its reference too).
-            cell_lines = [c for c in children if c["cell_line"]]
-            germline = [c for c in children if not c["cell_line"]]
-            summary = denovo.cohort_summary(germline)
+            cell_lines, summary = view["cell_lines"], view["summary"]
             masks = data.meta.get("masks")
             ui.label(
                 f"{len(children)} children shown, {len(candidates):,} candidates,"
@@ -219,8 +287,7 @@ def render_cohort_denovo_tab(
 
             _render_children(cohort, children)
 
-            curation = loaded.get("curation") if show_curation else None
-            flags = denovo.flag_summary(candidates, curation)
+            flags = view["flags"]
             ui.label("Flags").classes("text-base font-semibold text-blue-700 mt-4")
             with ui.row().classes("w-full gap-4 no-wrap"):
                 ui.echart(denovo_plots.flags_option(flags, len(candidates))).classes(
@@ -229,11 +296,11 @@ def render_cohort_denovo_tab(
                 with _box():
                     _render_flag_table(flags, show_curation)
 
-            if show_curation and curation is not None:
-                _render_curation(cohort, candidates, curation, loaded["families"])
+            if view["curation"] is not None:
+                _render_curation(cohort, *view["curation"])
 
         render_body()
-        refreshers.append(render_body.refresh)
+        refreshers.append(refresh)
         ui.timer(0.05, load, once=True)
 
 
@@ -379,19 +446,8 @@ def _render_flag_table(flags: List[Dict[str, Any]], show_curation: bool) -> None
 
 
 def _render_curation(
-    cohort: Any,
-    candidates: List[Dict[str, Any]],
-    curation: denovo.Curation,
-    families: Set[str],
+    cohort: Any, issues: List[Dict[str, Any]], table: Dict[str, Any]
 ) -> None:
-    shown_families = {str(r.get("family_id")) for r in candidates}
-    shown_keys = {(str(r.get("family_id")), str(r.get("child"))) for r in candidates}
-    issues = [
-        r
-        for r in denovo.curation_check(candidates, curation, families & shown_families)
-        if (r["FID"], r["sample"]) in shown_keys or r["problem"] == "missing"
-    ]
-    table = denovo.strict_vs_curation(candidates, curation)
     ui.label("Curation against the strict set").classes(
         "text-base font-semibold text-blue-700 mt-4"
     )
