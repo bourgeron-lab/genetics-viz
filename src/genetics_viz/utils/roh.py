@@ -247,6 +247,7 @@ def read_roh_table(path: Optional[Path]) -> Optional[pl.DataFrame]:
         null_values=NULL_VALUES,
         infer_schema_length=10000,
         string_columns=_STRING_COLUMNS,
+        parquet=True,
     )
     if df is None:
         return None

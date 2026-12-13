@@ -20,7 +20,7 @@ from typing import Any, Collection, Dict, List, Optional, Tuple
 
 import polars as pl
 
-from .tsv import collect_streaming
+from .tsv import collect_streaming, parquet_copy
 from .wisecondorx import WISECONDORX_CONFIG, past_permissive
 
 logger = logging.getLogger(__name__)
@@ -68,23 +68,34 @@ def scan_calls(path: Path, min_kb: int = SIZE_OPTIONS_KB[0]) -> pl.DataFrame:
     key = (str(path), stat.st_mtime, stat.st_size)
     if key in _cache:
         return _cache[key]
-    with open(path, "r") as f:
-        header = f.readline().rstrip("\n").split("\t")
+    copy = parquet_copy(path)
+    if copy is not None:
+        header = list(pl.read_parquet_schema(copy))
+    else:
+        with open(path, "r") as f:
+            header = f.readline().rstrip("\n").split("\t")
     wanted = [c for c in (*_NUMERIC, *_TEXT) if c in header]
     if not {"chr", "start", "end", "ratio", "zscore"} <= set(wanted) or not (
         {"barcode", "sample"} & set(wanted)
     ):
         raise ValueError(f"{path.name}: not a WisecondorX aberrations table")
-    lazy = (
-        pl.scan_csv(
+    if copy is not None:
+        # Typed by the pipeline; the text columns as the TSV read gives them
+        source = (
+            pl.scan_parquet(copy)
+            .select(wanted)
+            .with_columns(pl.col(c).cast(pl.String) for c in _TEXT if c in wanted)
+        )
+    else:
+        source = pl.scan_csv(
             path,
             separator="\t",
             infer_schema=False,
             quote_char=None,
             truncate_ragged_lines=True,
-        )
-        .select(wanted)
-        .with_columns(pl.col(c).cast(pl.Float64, strict=False) for c in _NUMERIC)
+        ).select(wanted)
+    lazy = (
+        source.with_columns(pl.col(c).cast(pl.Float64, strict=False) for c in _NUMERIC)
         .filter((pl.col("end") - pl.col("start")) >= min_kb * 1000)
         .filter(past_permissive())
     )

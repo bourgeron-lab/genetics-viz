@@ -154,7 +154,11 @@ def _header(path: Path) -> list[str]:
 
 
 def read_tsv_or_none(
-    path: Path, *, string_columns: Optional[Iterable[str]] = None, **kwargs: Any
+    path: Path,
+    *,
+    string_columns: Optional[Iterable[str]] = None,
+    parquet: bool = False,
+    **kwargs: Any,
 ) -> pl.DataFrame | None:
     """Read a tab-separated file, returning ``None`` when it holds no rows at all.
 
@@ -177,7 +181,16 @@ def read_tsv_or_none(
 
     Other keyword arguments are passed through to :func:`polars.read_csv`;
     ``separator`` defaults to a tab.
+
+    ``parquet`` reads ghfc-ngs's Parquet copy instead when it is current
+    (:func:`parquet_copy`), typed as the TSV read would be
+    (:func:`read_parquet_copy`). Only the cohort tables have one: callers
+    reading them opt in, so other reads pay no extra stat over the share.
     """
+    if parquet and isinstance(path, (str, Path)):
+        copy = parquet_copy(Path(path))
+        if copy is not None and _parquet_kwargs_ok(kwargs):
+            return read_parquet_copy(copy, string_columns=string_columns, **kwargs)
     kwargs.setdefault("separator", "\t")
     if string_columns:
         wanted = set(string_columns)
@@ -191,6 +204,100 @@ def read_tsv_or_none(
         return pl.read_csv(path, **kwargs)
     except pl.exceptions.NoDataError:
         return None
+
+
+#: ``read_csv`` arguments :func:`read_parquet_copy` honours. A read with any
+#: other one (``skip_rows``, ``n_rows``…) goes to the TSV.
+_PARQUET_KWARGS = {
+    "separator",
+    "null_values",
+    "infer_schema_length",
+    "infer_schema",
+    "schema_overrides",
+    "quote_char",
+    "columns",
+    "truncate_ragged_lines",
+    "ignore_errors",
+    "low_memory",
+}
+
+
+def _parquet_kwargs_ok(kwargs: Dict[str, Any]) -> bool:
+    columns = kwargs.get("columns")
+    if columns is not None and not all(isinstance(c, str) for c in columns):
+        return False  # by index: the copy can have a column more (family_id)
+    if kwargs.get("has_header", True) is not True:
+        return False
+    return set(kwargs) - {"has_header"} <= _PARQUET_KWARGS
+
+
+#: How much older than its table a Parquet copy may be and still be its copy.
+PARQUET_SLACK_S = 600
+
+
+def parquet_copy(path: Path) -> Optional[Path]:
+    """ghfc-ngs's Parquet copy of a cohort table, when it is current.
+
+    ghfc-ngs (#140, #141) writes ``<name>.parquet`` beside
+    the large cohort tables (Wombat results, ``dnm``, ROH ``roh`` and
+    ``roh_genes``, STR ``genotypes``, WisecondorX ``_aberrations.bed``), in
+    the task that writes the table. Nextflow publishes the two a moment apart,
+    in either order (CANDY_mpx's copy is 0.16 s older than its table), so the
+    copy is used unless it is more than :data:`PARQUET_SLACK_S` older: a
+    table rewritten by an older pipeline keeps a copy hours or days old.
+    A copy is ~10 times smaller than the TSV, and over SMB the transfer is
+    the cost: dataset_paper's 144 MB Wombat de novo table took 12.7 s.
+    """
+    copy = path.with_suffix(".parquet")
+    if copy == path:
+        return None
+    try:
+        table, parquet = path.stat().st_mtime, copy.stat().st_mtime
+    except OSError:
+        return None
+    return copy if parquet >= table - PARQUET_SLACK_S else None
+
+
+def read_parquet_copy(
+    path: Path,
+    *,
+    columns: Optional[Iterable[str]] = None,
+    string_columns: Optional[Iterable[str]] = None,
+    schema_overrides: Optional[Dict[str, Any]] = None,
+    infer_schema_length: Optional[int] = 100,
+    infer_schema: bool = True,
+    drop: Iterable[str] = (),
+    **_: Any,
+) -> Optional[pl.DataFrame]:
+    """A Parquet copy, typed as :func:`read_tsv_or_none` would type its TSV.
+
+    The copy is typed from all its values, ``.`` and empty cells null, IDs
+    text. A read of every column as text (``infer_schema=False`` or
+    ``infer_schema_length=0``) casts them all back to ``String``, numbers as
+    Polars writes them (``1.2e-5`` for the TSV's ``1.2e-05``); otherwise
+    ``schema_overrides`` and ``string_columns`` are applied. ``columns`` keeps
+    those the copy has; ``drop`` removes columns the TSV does not have (the
+    Wombat copy's ``family_id``). ``None`` for a copy with no column: the copy
+    of a blank table.
+    """
+    names = list(pl.read_parquet_schema(path))
+    if not names:
+        return None
+    wanted = [c for c in names if c not in set(drop)]
+    if columns is not None:
+        keep = set(columns)
+        wanted = [c for c in wanted if c in keep]
+    df = pl.read_parquet(path, columns=wanted)
+    if not infer_schema or infer_schema_length == 0:
+        return df.with_columns(pl.all().cast(pl.String))
+    casts: Dict[str, Any] = {c: pl.String for c in string_columns or ()}
+    casts.update(schema_overrides or {})
+    present = {c: t for c, t in casts.items() if c in df.columns}
+    if present:
+        df = df.with_columns(
+            pl.col(c).cast(t, strict=False) for c, t in present.items()
+        )
+    return df
 
 
 def inputs_step(path: Path) -> Optional[str]:

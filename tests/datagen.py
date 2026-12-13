@@ -3143,3 +3143,101 @@ def add_mei(data: Path, cohort: str = "DEMO", label: str = MEI_LABEL) -> Path:
         MEI_ROWS,
         gz=True,
     )  # fmt: skip
+
+
+# ---------------------------------------------------------------------------
+# Parquet copies of the cohort tables (ghfc-ngs#140, modules/parquet/scripts/tsv_parquet)
+# ---------------------------------------------------------------------------
+
+#: The cohort tables ghfc-ngs copies to Parquet, under ``cohorts/<C>/``.
+PARQUET_TABLES = (
+    "wombat/*.results.tsv",
+    "denovo/*.dnm.tsv",
+    "roh/*.roh.tsv",
+    "roh/*.roh_genes.tsv",
+    "str/expansionhunter/*.genotypes.tsv",
+    "svs/wisecondorx/*_aberrations.bed",
+)
+#: ``tsv_parquet``'s ID_COLUMNS: always text.
+PARQUET_ID_COLUMNS = {
+    "family_id", "FID", "fid", "sample", "sample_id", "IID", "IID1", "IID2",
+    "child", "father", "mother", "barcode", "#CHROM", "CHROM", "chrom", "chr",
+}  # fmt: skip
+
+
+def _parquet_typed(column):
+    """``tsv_parquet.typed``: Int64 when every value reads back as written,
+    else Float64 when every value is a number, else as it is."""
+    import polars as pl
+
+    values = column.drop_nulls()
+    if values.len() == 0:
+        return column
+    ints = values.cast(pl.Int64, strict=False)
+    if ints.null_count() == 0 and (ints.cast(pl.String) == values).all():
+        return column.cast(pl.Int64)
+    if values.str.contains(r"^[+-]?[0-9]+$").all():
+        return column
+    floats = values.cast(pl.Float64, strict=False)
+    if floats.null_count() == 0:
+        return column.cast(pl.Float64)
+    return column
+
+
+def write_parquet_copy(
+    table: Path, family_of: Optional[Dict[str, str]] = None
+) -> Optional[Path]:
+    """The Parquet copy ghfc-ngs writes beside ``table``: its columns, typed,
+    ``.`` and empty cells null, sorted by family and sample. ``family_of``
+    (sample -> family) adds the Wombat copy's ``family_id``, first. A table
+    with no header gets none (the pipeline re-merges it first)."""
+    import polars as pl
+
+    first = table.read_text().split("\n", 1)[0]
+    out = table.with_suffix(".parquet")
+    if not first.strip():
+        if table.read_text().strip():
+            return None
+        pl.DataFrame().write_parquet(out)
+        return out
+    df = pl.read_csv(
+        table,
+        separator="\t",
+        infer_schema=False,
+        quote_char=None,
+        null_values=[".", ""],
+    )
+    if family_of is not None:
+        df = df.with_columns(
+            pl.col("sample").replace_strict(family_of, default=None).alias("family_id")
+        ).select(["family_id", *df.columns])
+    df = df.with_columns(
+        [_parquet_typed(df[c]) for c in df.columns if c not in PARQUET_ID_COLUMNS]
+    )
+    keys = [
+        c for c in ("family_id", "sample", "child", "IID", "barcode") if c in df.columns
+    ][:2]
+    df = df.sort(keys, maintain_order=True, nulls_last=True)
+    df.write_parquet(out, compression="zstd", row_group_size=20_000)
+    return out
+
+
+def add_parquet_copies(data: Path, cohort: str = "DEMO") -> List[Path]:
+    """Parquet copies of ``cohort``'s large tables, as ghfc-ngs#140 writes
+    them. Opt-in: the readers then read the copies, not the TSVs."""
+    cohort_dir = data / "cohorts" / cohort
+    family_of: Dict[str, str] = {}
+    pedigree = cohort_dir / f"{cohort}.pedigree.tsv"
+    for line in pedigree.read_text().splitlines()[1:]:
+        fields = line.split("\t")
+        if len(fields) > 1:
+            family_of.setdefault(fields[1], fields[0])
+    written = []
+    for pattern in PARQUET_TABLES:
+        for table in sorted(cohort_dir.glob(pattern)):
+            copy = write_parquet_copy(
+                table, family_of if pattern.startswith("wombat/") else None
+            )
+            if copy is not None:
+                written.append(copy)
+    return written

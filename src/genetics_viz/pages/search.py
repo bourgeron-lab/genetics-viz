@@ -8,7 +8,7 @@ show the table.
 
 import asyncio
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import polars as pl
 from fastapi import Request
@@ -300,8 +300,8 @@ async def _run_search(
         await step(35, "Filtering data...")
 
         # Deduplicate rows across components
-        wombat_filtered = combine_wombat(all_wombat_dfs)
-        wcx_filtered = combine_wcx(all_wcx_dfs)
+        wombat_filtered = await asyncio.to_thread(combine_wombat, all_wombat_dfs)
+        wcx_filtered = await asyncio.to_thread(combine_wcx, all_wcx_dfs)
 
         await step(60, "Processing variants...")
 
@@ -314,47 +314,50 @@ async def _run_search(
             )
             return
 
-        # Load validation and diagnostic data
-        maps = CurationMaps(store.data_dir).load(
-            snv=wombat_filtered is not None, sv=wcx_filtered is not None
-        )
-
-        # Yield to event loop before badge processing
-        await asyncio.sleep(0)
-
         # Track unknown terms for warnings
         unknown_consequences: set = set()
         unknown_clinvar_terms: set = set()
         sample_to_family = {sid: ped["FID"] for sid, ped in pedigree_data.items()}
-        common: Dict[str, Any] = {
-            "cohort_name": cohort_name,
-            "pedigree_data": pedigree_data,
-            "sample_to_family": sample_to_family,
-            "maps": maps,
-            "gene_scorer": get_gene_scorer(),
-        }
+        gene_scorer = get_gene_scorer()  # reads the user's storage: on the loop
 
-        # Each source's rows are filtered by its own components: a row passes
-        # if ANY component of its type would keep it.
-        all_rows: List[Dict[str, Any]] = []
-        if wombat_filtered is not None and wombat_count > 0:
-            all_rows.extend(
-                build_wombat_rows(
-                    wombat_filtered,
-                    [c for c in components if c["type"] == "wombat"],
-                    unknown_consequences=unknown_consequences,
-                    unknown_clinvar=unknown_clinvar_terms,
-                    **common,
-                )
+        def build_rows() -> Tuple[List[Dict[str, Any]], CurationMaps]:
+            """Blocking: the curation files, then a dict per row with its
+            badges. Off the event loop: a whole cohort de novo table is
+            hundreds of thousands of rows."""
+            maps = CurationMaps(store.data_dir).load(
+                snv=wombat_filtered is not None, sv=wcx_filtered is not None
             )
-        if wcx_filtered is not None and wcx_count > 0:
-            all_rows.extend(
-                build_wcx_rows(
-                    wcx_filtered,
-                    [c for c in components if c["type"] == "wisecondorx"],
-                    **common,
+            common: Dict[str, Any] = {
+                "cohort_name": cohort_name,
+                "pedigree_data": pedigree_data,
+                "sample_to_family": sample_to_family,
+                "maps": maps,
+                "gene_scorer": gene_scorer,
+            }
+            # Each source's rows are filtered by its own components: a row
+            # passes if ANY component of its type would keep it.
+            rows: List[Dict[str, Any]] = []
+            if wombat_filtered is not None and wombat_count > 0:
+                rows.extend(
+                    build_wombat_rows(
+                        wombat_filtered,
+                        [c for c in components if c["type"] == "wombat"],
+                        unknown_consequences=unknown_consequences,
+                        unknown_clinvar=unknown_clinvar_terms,
+                        **common,
+                    )
                 )
-            )
+            if wcx_filtered is not None and wcx_count > 0:
+                rows.extend(
+                    build_wcx_rows(
+                        wcx_filtered,
+                        [c for c in components if c["type"] == "wisecondorx"],
+                        **common,
+                    )
+                )
+            return rows, maps
+
+        all_rows, maps = await asyncio.to_thread(build_rows)
 
         # The cohort's frequencies on the Wombat rows (the freq step)
         freq_version = None
@@ -407,11 +410,14 @@ async def _run_search(
             or [col for col in DEFAULT_VISIBLE if col in all_columns]
         }
 
-        all_rows = filter_individuals(all_rows, pedigree_data, form.individuals)
+        def finish_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            rows = filter_individuals(rows, pedigree_data, form.individuals)
+            # MOI: does each SNV fit its gene's mode of inheritance?
+            # Second hits are looked for among these results only.
+            annotate_moi(rows, get_snapshot(), pedigree=moi_pedigree(pedigree_data))
+            return rows
 
-        # MOI: does each SNV fit its gene's mode of inheritance?
-        # Second hits are looked for among these results only.
-        annotate_moi(all_rows, get_snapshot(), pedigree=moi_pedigree(pedigree_data))
+        all_rows = await asyncio.to_thread(finish_rows, all_rows)
 
         await step(100, "Complete!")
 

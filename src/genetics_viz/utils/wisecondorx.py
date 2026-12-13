@@ -6,6 +6,8 @@ from typing import Any, Dict, List, Optional
 import polars as pl
 import yaml
 
+from .tsv import parquet_copy, read_parquet_copy
+
 
 def _load_wisecondorx_config() -> Dict[str, Any]:
     """Load WisecondorX thresholds and colors from YAML config."""
@@ -157,8 +159,17 @@ def parse_wisecondorx_bed(file_path: Path) -> Optional[pl.DataFrame]:
     and also creates the chr:start-end combined column and the
     wisecondorX CNV call classification column.
 
-    Used by the search page for cohort-wide WCX queries.
+    Used by the search page for cohort-wide WCX queries. A cohort table's
+    current Parquet copy (ghfc-ngs#140) is read instead, as text like the
+    BED's lines, empty cells ``""``.
     """
+    copy = parquet_copy(Path(file_path))
+    if copy is not None:
+        df = read_parquet_copy(copy, infer_schema=False)
+        if df is None or df.height == 0:
+            return None
+        return _finish_bed_frame(df.with_columns(pl.all().fill_null("")))
+
     with open(file_path, "r") as f:
         lines = f.readlines()
 
@@ -188,7 +199,12 @@ def parse_wisecondorx_bed(file_path: Path) -> Optional[pl.DataFrame]:
             for i, col in enumerate(header)
         }
     )
+    return _finish_bed_frame(df)
 
+
+def _finish_bed_frame(df: pl.DataFrame) -> pl.DataFrame:
+    """Typed coordinates, ``sample``, ``chr`` prefixed, ``chr:start-end`` and
+    the call class, on the BED's columns read as text."""
     # Convert numeric columns
     for col in ["start", "end", "ratio", "zscore"]:
         if col in df.columns:
