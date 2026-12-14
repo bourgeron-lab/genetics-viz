@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -56,7 +56,7 @@ jobs:
       WITH: ${{ matrix.polars && format('--with={0}', matrix.polars) || '' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
@@ -77,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
